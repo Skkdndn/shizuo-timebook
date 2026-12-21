@@ -1,0 +1,10 @@
+{
+  "name": "时作 · 时间排行榜",
+  "short_name": "时作",
+  "description": "按自己的规则统计有效时间，与朋友一起坚持。",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#f5f7f3",
+  "theme_color": "#27654e",
+  "lang": "zh-CN"
+}

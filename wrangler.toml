@@ -1,0 +1,15 @@
+name = "shizuo-timebook"
+main = "src/worker.js"
+compatibility_date = "2025-12-01"
+
+[assets]
+directory = "./public"
+binding = "ASSETS"
+not_found_handling = "single-page-application"
+run_worker_first = ["/api/*"]
+
+[[d1_databases]]
+binding = "DB"
+database_name = "timebook-db"
+database_id = "765a23c0-2f54-44ac-8417-3c00574fd179"
+migrations_dir = "migrations"

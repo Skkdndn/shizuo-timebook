@@ -1,0 +1,69 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {
+  DAY_MS,
+  MINUTE_MS,
+  calculateEffectiveMinutes,
+  formatMinutes,
+  periodBounds,
+  ruleFormula,
+} from '../src/logic.js';
+
+const shanghai = (iso) => Date.parse(iso);
+
+function session(kind, start, end, extra = {}) {
+  return { kind, started_at: start, ended_at: end, last_seen_at: end, ...extra };
+}
+
+test('default rule computes screen time minus game time', () => {
+  const screen = session('screen', shanghai('2026-12-21T01:00:00Z'), shanghai('2026-12-21T03:00:00Z'));
+  const game = session('game', shanghai('2026-12-21T01:30:00Z'), shanghai('2026-12-21T02:00:00Z'));
+  assert.equal(calculateEffectiveMinutes([screen, game], {}, 0, Date.now()), 90);
+});
+
+test('custom percentages, minimum duration and daily cap are applied', () => {
+  const screen = session('screen', shanghai('2026-12-21T01:00:00Z'), shanghai('2026-12-21T05:00:00Z'));
+  const game = session('game', shanghai('2026-12-21T02:00:00Z'), shanghai('2026-12-21T03:00:00Z'));
+  const short = session('screen', shanghai('2026-12-21T05:00:00Z'), shanghai('2026-12-21T05:20:00Z'));
+  const rule = {
+    screenPercent: 150,
+    gamePercent: 50,
+    minimumSessionMinutes: 30,
+    dailyCapMinutes: 200,
+  };
+  assert.equal(calculateEffectiveMinutes([screen, game, short], rule, 0, Date.now()), 200);
+  assert.match(ruleFormula(rule), /150%/);
+  assert.match(ruleFormula(rule), /单日最多 200 分钟/);
+});
+
+test('a session crossing midnight is split into Shanghai calendar days', () => {
+  const start = shanghai('2026-12-21T15:30:00Z');
+  const end = start + 60 * MINUTE_MS;
+  const crossed = session('screen', start, end);
+  const rule = { screenPercent: 100, gamePercent: 100, dailyCapMinutes: 30 };
+  assert.equal(calculateEffectiveMinutes([crossed], rule, start - DAY_MS, end + DAY_MS), 60);
+});
+
+test('active sessions stop at heartbeat grace and never count until now indefinitely', () => {
+  const now = shanghai('2026-12-21T08:00:00Z');
+  const start = now - 20 * MINUTE_MS;
+  const active = session('screen', start, null, { last_seen_at: now - 10 * MINUTE_MS });
+  assert.equal(calculateEffectiveMinutes([active], {}, 0, now, now), 10);
+});
+
+test('Shanghai week and month bounds are stable', () => {
+  const now = shanghai('2026-12-21T04:00:00Z');
+  const week = periodBounds('week', now);
+  const month = periodBounds('month', now);
+  assert.equal(new Date(week.start).toISOString(), '2026-12-20T16:00:00.000Z');
+  assert.equal(new Date(week.end).toISOString(), '2026-12-27T16:00:00.000Z');
+  assert.equal(new Date(month.start).toISOString(), '2026-11-30T16:00:00.000Z');
+  assert.equal(new Date(month.end).toISOString(), '2026-12-31T16:00:00.000Z');
+});
+
+test('formatting produces readable Chinese durations', () => {
+  assert.equal(formatMinutes(0), '0 分钟');
+  assert.equal(formatMinutes(59), '59 分钟');
+  assert.equal(formatMinutes(60), '1 小时');
+  assert.equal(formatMinutes(347), '5 小时 47 分钟');
+});

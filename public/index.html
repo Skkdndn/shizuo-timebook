@@ -1,0 +1,208 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#27654e">
+  <meta name="description" content="时作：按自己的规则统计有效时间，与朋友一起坚持。">
+  <title>时作 · 时间排行榜</title>
+  <link rel="manifest" href="/manifest.webmanifest">
+  <link rel="stylesheet" href="/styles.css">
+</head>
+<body>
+  <div class="page-glow page-glow-one"></div>
+  <div class="page-glow page-glow-two"></div>
+
+  <header class="site-header">
+    <a class="brand" href="/" aria-label="时作首页">
+      <span class="brand-mark">◷</span>
+      <span><strong>时作</strong><small>让时间留下证据</small></span>
+    </a>
+    <div class="account-bar" id="account-bar" hidden>
+      <span class="avatar" id="user-avatar"></span>
+      <span class="account-name" id="account-name"></span>
+      <button class="button ghost small" id="logout-button" type="button">退出</button>
+    </div>
+  </header>
+
+  <main>
+    <section id="auth-view" class="auth-layout">
+      <div class="auth-hero">
+        <p class="eyebrow">SCREEN TIME · YOUR RULES</p>
+        <h1>把亮着的时间，<br>换成看得见的进步。</h1>
+        <p class="lead">记录屏幕时间与游戏时间，用自己定义的规则计算有效投入，再和朋友比一比这一周谁更专注。</p>
+        <div class="hero-points">
+          <span><i>01</i> 每位用户的数据独立保存</span>
+          <span><i>02</i> 屏幕计入与游戏扣除比例由你决定</span>
+          <span><i>03</i> 周榜、月榜、累计榜实时更新</span>
+        </div>
+      </div>
+
+      <div class="auth-card">
+        <div class="segmented" id="auth-switch" role="tablist" aria-label="登录或注册">
+          <button class="selected" type="button" data-auth-mode="login" role="tab">登录</button>
+          <button type="button" data-auth-mode="register" role="tab">创建账号</button>
+        </div>
+        <form id="login-form" class="stack" autocomplete="on">
+          <div class="form-heading"><h2>欢迎回来</h2><p>继续积累今天的有效时间。</p></div>
+          <label>用户名<input name="username" autocomplete="username" autocapitalize="none" required placeholder="例如 skkdndn"></label>
+          <label>密码<input name="password" type="password" autocomplete="current-password" required minlength="8" placeholder="至少 8 位"></label>
+          <p class="form-error" id="login-error" role="alert"></p>
+          <button class="button primary wide" type="submit">登录并开始</button>
+        </form>
+        <form id="register-form" class="stack" autocomplete="on" hidden>
+          <div class="form-heading"><h2>创建你的时间档案</h2><p>默认规则：屏幕时间 − 游戏时间。</p></div>
+          <label>排行榜昵称<input name="displayName" autocomplete="nickname" maxlength="24" required placeholder="朋友看到的名字"></label>
+          <label>用户名<input name="username" autocomplete="username" autocapitalize="none" pattern="[A-Za-z0-9_]{3,24}" required placeholder="3—24 位字母、数字或下划线"></label>
+          <label>密码<input name="password" type="password" autocomplete="new-password" required minlength="8" maxlength="128" placeholder="至少 8 位"></label>
+          <p class="form-error" id="register-error" role="alert"></p>
+          <button class="button primary wide" type="submit">创建账号</button>
+          <p class="fine-print">密码只保存加盐摘要；你的个人记录不会出现在公开排行榜中。</p>
+        </form>
+      </div>
+    </section>
+
+    <section id="app-view" class="app-layout" hidden>
+      <div class="welcome-row">
+        <div><p class="eyebrow">TODAY MATTERS</p><h1>今天，也在积累。</h1><p class="muted" id="today-caption"></p></div>
+        <button class="button primary" id="manual-button" type="button">＋ 补录记录</button>
+      </div>
+
+      <div class="metric-grid">
+        <article class="metric-card featured">
+          <span class="metric-icon">今</span>
+          <div><p>今日有效时长</p><strong id="metric-today">0 分钟</strong><small id="metric-today-detail">按你的规则计算</small></div>
+        </article>
+        <article class="metric-card">
+          <span class="metric-icon soft">周</span>
+          <div><p>本周有效时长</p><strong id="metric-week">0 分钟</strong><small>周一至今天 · 含当前计时</small></div>
+        </article>
+        <article class="metric-card">
+          <span class="metric-icon soft">月</span>
+          <div><p>本月有效时长</p><strong id="metric-month">0 分钟</strong><small>按北京时间自然月</small></div>
+        </article>
+        <article class="metric-card">
+          <span class="metric-icon soft">总</span>
+          <div><p>累计有效时长</p><strong id="metric-all">0 分钟</strong><small>统计以来 · 不含无效扣除</small></div>
+        </article>
+      </div>
+
+      <div class="workspace-grid">
+        <section class="panel timer-panel" aria-labelledby="timer-title">
+          <div class="panel-heading">
+            <div><p class="eyebrow">LIVE TIMER</p><h2 id="timer-title">在线计时</h2></div>
+            <div class="live-state"><i></i><span id="timer-state">准备开始</span></div>
+          </div>
+          <div class="kind-switch" id="kind-switch" role="tablist" aria-label="计时类型">
+            <button class="selected" type="button" data-kind="screen"><span class="kind-dot screen"></span>屏幕时间</button>
+            <button type="button" data-kind="game"><span class="kind-dot game"></span>游戏时间</button>
+          </div>
+          <div class="timer-display" id="timer-display">00:00:00</div>
+          <p class="timer-help" id="timer-help">网页打开且页面可见时记录屏幕时间；页面中断超过约 45 秒会自动结束。</p>
+          <input id="timer-note" maxlength="300" placeholder="正在做什么？备注可选">
+          <div class="timer-actions">
+            <button id="timer-toggle" class="button primary large" type="button">开始屏幕计时</button>
+          </div>
+          <div class="active-timers" id="active-timers"></div>
+          <p class="fine-print">浏览器无法读取操作系统的全局亮屏时长。手机锁屏、切换应用或关闭网页后不会继续计时；可用“补录记录”加入设备统计或学习时段。游戏计时可与屏幕计时同时进行，用于扣除。</p>
+        </section>
+
+        <section class="panel rule-panel" aria-labelledby="rule-title">
+          <div class="panel-heading">
+            <div><p class="eyebrow">MY RULE</p><h2 id="rule-title">我的统计规则</h2></div>
+            <span class="rule-badge">每人独立</span>
+          </div>
+          <form id="rule-form" class="rule-form">
+            <label class="slider-row">
+              <span><b>屏幕时间计入</b><small>亮屏记录按多少比例计入</small></span>
+              <span class="number-field"><input name="screenPercent" type="number" min="0" max="200" step="1" required><i>%</i></span>
+            </label>
+            <input class="range" name="screenPercentRange" type="range" min="0" max="200" step="5" value="100" aria-label="屏幕时间计入比例">
+            <label class="slider-row">
+              <span><b>游戏时间扣除</b><small>游戏记录按多少比例扣除</small></span>
+              <span class="number-field"><input name="gamePercent" type="number" min="0" max="200" step="1" required><i>%</i></span>
+            </label>
+            <input class="range" name="gamePercentRange" type="range" min="0" max="200" step="5" value="100" aria-label="游戏时间扣除比例">
+            <div class="rule-inline">
+              <label>单段最短计入<input name="minimumSessionMinutes" type="number" min="0" max="240" step="1" required><small>分钟，0 表示不限</small></label>
+              <label>每日计分上限<input name="dailyCapMinutes" type="number" min="0" max="1440" step="1" required><small>分钟，0 表示不限</small></label>
+            </div>
+            <div class="formula-box"><span>当前公式</span><p id="formula-preview"></p></div>
+            <button class="button primary wide" type="submit">保存规则并更新排行</button>
+            <p class="fine-print">修改规则会重算全部历史与今天的有效时长；排行榜由服务器按相同规则计算。</p>
+          </form>
+        </section>
+      </div>
+
+      <section class="panel leaderboard-panel" aria-labelledby="leaderboard-title">
+        <div class="panel-heading leaderboard-head">
+          <div><p class="eyebrow">LEADERBOARD</p><h2 id="leaderboard-title">有效时间排行榜</h2><p class="muted small-text">按北京时间自然周、自然月计算；数值来自各自生效的统计规则。</p></div>
+          <div class="segmented compact" id="leaderboard-period" role="tablist" aria-label="排行榜周期">
+            <button class="selected" type="button" data-period="week">本周</button>
+            <button type="button" data-period="month">本月</button>
+            <button type="button" data-period="all">累计</button>
+          </div>
+        </div>
+        <div id="leaderboard-list" class="leaderboard-list"></div>
+        <p class="fine-print">同一分钟先达到者不会覆盖彼此；排行榜按有效分钟数排序。当前版本展示前 100 名。</p>
+      </section>
+
+      <section class="panel calendar-panel" aria-labelledby="calendar-title">
+        <div class="panel-heading">
+          <div><p class="eyebrow">DAILY RHYTHM</p><h2 id="calendar-title">每天的积累</h2><p class="muted small-text" id="calendar-summary"></p></div>
+          <select id="calendar-year" aria-label="统计年份"></select>
+        </div>
+        <div class="heatmap-scroll">
+          <div class="heatmap-layout">
+            <div class="weekday-labels"><span>一</span><span></span><span>三</span><span></span><span>五</span><span></span><span>日</span></div>
+            <div><div id="heatmap-months" class="heatmap-months"></div><div id="heatmap-cells" class="heatmap-cells"></div></div>
+          </div>
+        </div>
+        <div class="heatmap-footer">
+          <p id="calendar-detail">每个方块代表一天的有效时长，点击可查看当天明细。</p>
+          <div class="legend"><span><i></i>0</span><span><i class="l1"></i>&lt;2h</span><span><i class="l2"></i>2–5h</span><span><i class="l3"></i>5–10h</span><span><i class="l4"></i>≥10h</span></div>
+        </div>
+        <div id="day-detail" class="day-detail" hidden></div>
+      </section>
+
+      <section class="panel averages-panel" aria-labelledby="averages-title">
+        <div class="panel-heading">
+          <div><p class="eyebrow">DAILY AVERAGE</p><h2 id="averages-title">日均有效时长</h2></div>
+        </div>
+        <div id="average-cards" class="average-cards"></div>
+        <p class="fine-print">按北京时间自然日计算，无记录日期也计入；当前月统计至今天。每个自然日先应用你的规则，再汇总。</p>
+      </section>
+
+      <section class="panel records-panel" aria-labelledby="records-title">
+        <div class="panel-heading">
+          <div><p class="eyebrow">RECORDS</p><h2 id="records-title">全部记录</h2></div>
+          <div class="record-filters">
+            <select id="record-kind-filter" aria-label="筛选记录类型"><option value="">全部类型</option><option value="screen">屏幕时间</option><option value="game">游戏时间</option></select>
+            <button class="button ghost small" id="refresh-button" type="button">刷新</button>
+          </div>
+        </div>
+        <div id="record-list" class="record-list"></div>
+      </section>
+    </section>
+  </main>
+
+  <dialog id="manual-dialog" class="dialog">
+    <form id="manual-form" method="dialog">
+      <div class="dialog-heading"><div><p class="eyebrow">ADD RECORD</p><h2>补录一段时间</h2></div><button class="icon-button" id="manual-close" type="button" aria-label="关闭">×</button></div>
+      <div class="stack">
+        <label>类型<select name="kind"><option value="screen">屏幕时间</option><option value="game">游戏时间</option></select></label>
+        <div class="two-fields">
+          <label>开始时间<input name="startedAt" type="datetime-local" step="60" required></label>
+          <label>结束时间<input name="endedAt" type="datetime-local" step="60" required></label>
+        </div>
+        <label>备注（可选）<input name="note" maxlength="300" placeholder="例如：手机学习 45 分钟"></label>
+        <p class="form-error" id="manual-error" role="alert"></p>
+        <button class="button primary wide" type="submit">保存记录</button>
+      </div>
+    </form>
+  </dialog>
+
+  <div id="toast" class="toast" role="status" aria-live="polite"></div>
+  <script type="module" src="/app.js"></script>
+</body>
+</html>
