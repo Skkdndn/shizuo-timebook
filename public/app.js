@@ -31,7 +31,6 @@ const state = {
   weatherLoading: false,
   weatherError: false,
   weatherFetchedAt: 0,
-  adjustBusy: false,
   refreshing: null,
   toastTimer: null,
 };
@@ -104,20 +103,6 @@ function formatHeroDate(epoch) {
     weekday: 'long',
   }).format(new Date(epoch));
   return `${date} · ${weekday}`;
-}
-
-function formatShortDate(epoch) {
-  return new Intl.DateTimeFormat('zh-CN', {
-    timeZone: 'Asia/Shanghai',
-    month: 'numeric',
-    day: 'numeric',
-    weekday: 'short',
-  }).format(new Date(epoch));
-}
-
-function formatSignedMinutes(minutes) {
-  if (!minutes) return '0 分钟';
-  return `${minutes > 0 ? '+' : '−'}${formatMinutes(Math.abs(minutes))}`;
 }
 
 function formatMonth(epoch) {
@@ -347,7 +332,8 @@ function renderCalendar(now = Date.now()) {
   const currentYear = Number(new Intl.DateTimeFormat('en', {
     timeZone: 'Asia/Shanghai', year: 'numeric',
   }).format(new Date(now)));
-  const years = new Set([currentYear, state.calendarYear]);
+  // 年末就可提前查看下一年日历；未来日期只占位且不可点击。
+  const years = new Set([currentYear, currentYear + 1, state.calendarYear]);
   for (const session of sessions) {
     years.add(Number(new Intl.DateTimeFormat('en', {
       timeZone: 'Asia/Shanghai', year: 'numeric',
@@ -391,7 +377,9 @@ function renderCalendar(now = Date.now()) {
     const level = calendarLevel(day.minutes);
     return `<button type="button" class="calendar-cell ${level ? `l${level}` : ''} ${day.epoch === today ? 'today' : ''} ${day.epoch === state.selectedDay ? 'selected' : ''} ${future ? 'future' : ''}" data-day="${day.epoch}" title="${escapeHtml(title)}" aria-label="${escapeHtml(title)}" ${future ? 'disabled' : ''}></button>`;
   }).join('');
-  $('calendar-summary').textContent = `${state.calendarYear} 年 · 有效 ${recordedDays} 天 · 累计 ${formatMinutes(total)}`;
+  $('calendar-summary').textContent = state.calendarYear > currentYear
+    ? `${state.calendarYear} 年 · 尚未开始 · 全年 ${formatMinutes(total)}`
+    : `${state.calendarYear} 年 · 有效 ${recordedDays} 天 · 累计 ${formatMinutes(total)}`;
   const focusDay = state.calendarYear === currentYear ? today : state.selectedDay;
   if (!state.calendarCentered && focusDay != null && centerCalendarDay(focusDay)) {
     state.calendarCentered = true;
@@ -439,34 +427,29 @@ function renderAverages(now = Date.now()) {
     const minutes = effectiveMinutes(sessions, rule, cursor, end, now, adjustments);
     months.push({ cursor, end, days, minutes });
   }
+  // 日均按月横滑展示到明年 12 月；尚未开始的月份只占位，不把未来日期计入分母。
+  const nowYear = Number(shanghaiDayKey(now).slice(0, 4));
+  const upcoming = [];
+  for (let cursor = nextMonthShanghai(monthStartShanghai(averages.today));
+    cursor <= Date.UTC(nowYear + 1, 11, 1) - SHANGHAI_OFFSET_MS;
+    cursor = nextMonthShanghai(cursor)) {
+    upcoming.push(cursor);
+  }
   const overallCard = `<article class="average-card overall"><span>统计以来</span><strong>${formatMinutes(averages.overallAverage)}</strong><small>${formatDateTime(averages.first, { year: 'numeric', hour: undefined, minute: undefined })} — 今天 · ${averages.overallDays} 天</small></article>`;
   const monthCards = months.map((month) => `<article class="average-card"><span>${formatMonth(month.cursor)}</span><strong>${formatMinutes(month.minutes / Math.max(1, month.days))}</strong><small>共 ${month.days} 天${month.cursor === averages.currentMonth ? ' · 截至今天' : ''}</small></article>`).join('');
-  $('average-cards').innerHTML = overallCard + monthCards;
+  const upcomingCards = upcoming.map((cursor) => `<article class="average-card upcoming"><span>${formatMonth(cursor)}</span><strong>—</strong><small>尚未开始</small></article>`).join('');
+  $('average-cards').innerHTML = overallCard + monthCards + upcomingCards;
 }
 
 function renderRecords(now = Date.now()) {
   if (!state.account) return;
-  const { sessions, rule } = state.account;
+  const { sessions } = state.account;
   const dayStart = state.selectedDay ?? shanghaiDayStart(now);
-  state.selectedDay = dayStart;
   const dayEnd = dayStart + DAY_MS;
   const dayKey = shanghaiDayKey(dayStart);
-  const baseMinutes = effectiveMinutes(sessions, rule, dayStart, dayEnd, now);
-  const effective = effectiveMinutes(sessions, rule, dayStart, dayEnd, now, currentAdjustments());
   const delta = adjustmentForDay(dayKey);
-  const screen = rawMinutes(sessions, 'screen', dayStart, dayEnd, now);
-  const game = rawMinutes(sessions, 'game', dayStart, dayEnd, now);
-  const isToday = dayStart === shanghaiDayStart(now);
   $('record-date').max = shanghaiDayKey(now);
   $('record-date').value = dayKey;
-  $('selected-date-label').textContent = isToday ? `今天 · ${formatShortDate(dayStart)}` : formatLongDate(dayStart);
-  $('selected-day-total').textContent = formatMinutes(effective);
-  const ruleNote = baseMinutes === Math.max(0, screen - game)
-    ? ''
-    : ` · 折算后 ${formatMinutes(baseMinutes)}`;
-  $('selected-day-breakdown').textContent = `屏幕 ${formatMinutes(screen)} · 游戏 ${formatMinutes(game)}${ruleNote} · ${delta ? `手动调整 ${formatSignedMinutes(delta)}` : '未手动调整'}`;
-  $('clear-adjustment').disabled = state.adjustBusy || delta === 0;
-  $('clear-adjustment').textContent = delta ? `清除 ${formatSignedMinutes(delta)} 的调整` : '清除调整';
 
   const items = sessions.map((session) => {
     const left = Math.max(session.startedAt, dayStart);
@@ -476,7 +459,7 @@ function renderRecords(now = Date.now()) {
     .sort((left, right) => left.left - right.left);
   $('selected-record-count').textContent = `${items.length} 条`;
   if (!items.length) {
-    $('record-list').innerHTML = `<div class="record-empty">${delta ? '这一天没有原始计时，仅包含上方的手动调整。' : '这一天还没有记录，可在上方输入时长并点击增加。'}</div>`;
+    $('record-list').innerHTML = `<div class="record-empty">${delta ? '这一天没有原始计时，仅保留了历史手动调整。' : '这一天还没有工作记录。'}</div>`;
     return;
   }
   $('record-list').innerHTML = items.map(({ session, left, right }) => {
@@ -665,64 +648,6 @@ async function saveSessionEdit(event) {
   }
 }
 
-function selectedDayKey() {
-  return shanghaiDayKey(state.selectedDay ?? shanghaiDayStart(Date.now()));
-}
-
-async function saveDayAdjustment(event) {
-  event.preventDefault();
-  if (state.adjustBusy) return;
-  const form = $('day-adjust-form');
-  const direction = event.submitter?.dataset.direction;
-  if (!direction) return;
-  const hours = Number(form.elements.hours.value || 0);
-  const minutes = Number(form.elements.minutes.value || 0);
-  if (!Number.isInteger(hours) || !Number.isInteger(minutes) || hours < 0 || hours > 24 || minutes < 0 || minutes > 59) {
-    $('adjust-error').textContent = '请输入整数小时和 0—59 分钟';
-    return;
-  }
-  const total = hours * 60 + minutes;
-  if (total < 1 || total > 1440) {
-    $('adjust-error').textContent = '一次可增加或减少 1 分钟至 24 小时';
-    return;
-  }
-  $('adjust-error').textContent = '';
-  state.adjustBusy = true;
-  $('day-adjust-form').querySelectorAll('button[type="submit"]').forEach((button) => { button.disabled = true; });
-  try {
-    const result = await api('/api/adjustments', {
-      method: 'POST',
-      body: { day: selectedDayKey(), direction, minutes: total },
-    });
-    await refreshAccount({ leaderboard: false });
-    await loadLeaderboard();
-    toast(`${formatShortDate(state.selectedDay)} 有效时长已${direction === 'add' ? '增加' : '减少'} ${formatMinutes(Math.abs(result.appliedMinutes))}`);
-  } catch (error) {
-    $('adjust-error').textContent = error.message;
-  } finally {
-    state.adjustBusy = false;
-    $('day-adjust-form').querySelectorAll('button[type="submit"]').forEach((button) => { button.disabled = false; });
-    renderRecords();
-  }
-}
-
-async function clearDayAdjustment() {
-  if (state.adjustBusy || adjustmentForDay(selectedDayKey()) === 0) return;
-  state.adjustBusy = true;
-  renderRecords();
-  try {
-    await api(`/api/adjustments/${encodeURIComponent(selectedDayKey())}`, { method: 'DELETE' });
-    await refreshAccount({ leaderboard: false });
-    await loadLeaderboard();
-    toast('已清除这一天的手动调整');
-  } catch (error) {
-    toast(error.message, true);
-  } finally {
-    state.adjustBusy = false;
-    renderRecords();
-  }
-}
-
 $('auth-switch').addEventListener('click', (event) => {
   const button = event.target.closest('[data-auth-mode]');
   if (!button) return;
@@ -798,7 +723,8 @@ $('calendar-year').addEventListener('change', (event) => {
   if (selectedYear !== state.calendarYear) {
     const today = shanghaiDayStart(Date.now());
     const currentYear = Number(shanghaiDayKey(today).slice(0, 4));
-    state.selectedDay = state.calendarYear === currentYear
+    if (state.calendarYear > currentYear) state.selectedDay = null;
+    else state.selectedDay = state.calendarYear === currentYear
       ? today
       : shanghaiDayStartFromKey(`${state.calendarYear}-01-01`);
   }
@@ -822,13 +748,11 @@ $('record-date').addEventListener('change', (event) => {
   const dayStart = shanghaiDayStartFromKey(key);
   if (!Number.isFinite(dayStart)) return;
   if (key > shanghaiDayKey(Date.now())) {
-    $('adjust-error').textContent = '不能选择未来日期';
-    event.target.value = selectedDayKey();
+    event.target.value = shanghaiDayKey(state.selectedDay ?? shanghaiDayStart(Date.now()));
     return;
   }
   state.selectedDay = dayStart;
   state.calendarYear = Number(key.slice(0, 4));
-  $('adjust-error').textContent = '';
   renderCalendar();
   renderRecords();
 });
@@ -845,8 +769,6 @@ $('session-edit-form').addEventListener('submit', saveSessionEdit);
 $('session-dialog').addEventListener('cancel', (event) => {
   if (state.sessionEditBusy) event.preventDefault();
 });
-$('day-adjust-form').addEventListener('submit', saveDayAdjustment);
-$('clear-adjustment').addEventListener('click', clearDayAdjustment);
 $('record-list').addEventListener('click', (event) => {
   const deleteButton = event.target.closest('[data-delete-session]');
   if (deleteButton) {

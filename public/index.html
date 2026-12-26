@@ -137,28 +137,8 @@
 
       <section class="panel records-panel" aria-labelledby="records-title">
         <div class="panel-heading records-head">
-          <div><p class="eyebrow">SELECTED DAY</p><h2 id="records-title">每日时长</h2><p class="muted small-text">只显示选中日期；可直接输入要增加或减少的时长。</p></div>
+          <div><p class="eyebrow">SELECTED DAY</p><h2 id="records-title">每日时长</h2><p class="muted small-text">只显示选中日期；点击任一时间段可修改开始和结束时间。</p></div>
           <label class="selected-date-picker">选中日期<input id="record-date" type="date" required></label>
-        </div>
-        <div class="day-editor">
-          <div class="day-editor-summary">
-            <span id="selected-date-label">今天</span>
-            <strong id="selected-day-total">0 分钟</strong>
-            <small id="selected-day-breakdown"></small>
-          </div>
-          <form id="day-adjust-form" class="day-adjust-form">
-            <div class="adjust-fields">
-              <span>调整有效时长</span>
-              <label>小时<input id="adjust-hours" name="hours" type="number" min="0" max="24" step="1" value="0" inputmode="numeric"></label>
-              <label>分钟<input id="adjust-minutes" name="minutes" type="number" min="0" max="59" step="1" value="30" inputmode="numeric"></label>
-            </div>
-            <div class="adjust-actions">
-              <button class="button primary" type="submit" data-direction="add">＋ 增加</button>
-              <button class="button subtract" type="submit" data-direction="subtract">− 减少</button>
-              <button class="button ghost small" id="clear-adjustment" type="button" disabled>清除调整</button>
-            </div>
-            <p class="form-error" id="adjust-error" role="alert"></p>
-          </form>
         </div>
         <div class="selected-records-head"><h3>当天原始计时</h3><span id="selected-record-count"></span></div>
         <div id="record-list" class="record-list"></div>

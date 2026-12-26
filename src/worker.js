@@ -10,6 +10,12 @@ import {
   shanghaiDayKey,
   shanghaiDayStartFromKey,
 } from './logic.js';
+import {
+  DESKTOP_SESSION_ID,
+  MAX_DESKTOP_SYNC_SESSIONS,
+  desktopSessionChanged,
+  normalizeDesktopSession,
+} from './sync.js';
 
 const SESSION_TTL_MS = 30 * DAY_MS;
 const HEARTBEAT_TIMEOUT_MS = 45_000;
@@ -727,6 +733,109 @@ async function leaderboard(request, env, user, url) {
   return json({ period, rows, generatedAt: now, timezone: 'Asia/Shanghai' });
 }
 
+async function authenticateDesktop(request, env) {
+  const authorization = request.headers.get('Authorization') ?? '';
+  const match = authorization.match(/^Bearer ([A-Za-z0-9_-]{32,128})$/);
+  if (!match) throw new HttpError(401, '桌面同步授权无效，请重新配置同步令牌');
+  const tokenHash = await sha256(match[1]);
+  const now = Date.now();
+  const device = await env.DB.prepare(
+    `SELECT d.id AS device_id, d.last_used_at, u.id, u.username, u.display_name, u.created_at
+     FROM desktop_devices d
+     JOIN users u ON u.id = d.user_id
+     WHERE d.token_hash = ?`,
+  )
+    .bind(tokenHash)
+    .first();
+  if (!device) throw new HttpError(401, '桌面同步授权无效，请重新配置同步令牌');
+  if (!device.last_used_at || now - device.last_used_at > 60 * 60_000) {
+    await env.DB.prepare('UPDATE desktop_devices SET last_used_at = ? WHERE id = ?')
+      .bind(now, device.device_id)
+      .run()
+      .catch(() => {});
+  }
+  return device;
+}
+
+async function syncDesktopSessions(request, env) {
+  // Bearer 令牌只绑定到一台桌面设备对应的账号，不接受网页登录 Cookie。
+  const device = await authenticateDesktop(request, env);
+  const body = await readJson(request);
+  if (!body || typeof body !== 'object' || !Array.isArray(body.sessions)) {
+    throw new HttpError(400, '桌面同步内容格式不正确');
+  }
+  if (body.sessions.length > MAX_DESKTOP_SYNC_SESSIONS) throw new HttpError(413, '一次同步的记录过多');
+  const deletedIds = body.deletedIds == null ? [] : body.deletedIds;
+  if (!Array.isArray(deletedIds) || deletedIds.length > MAX_DESKTOP_SYNC_SESSIONS
+    || deletedIds.some((id) => typeof id !== 'string' || !DESKTOP_SESSION_ID.test(id))) {
+    throw new HttpError(400, '桌面同步删除列表不正确');
+  }
+  const now = Date.now();
+  const incoming = [];
+  for (const raw of body.sessions) {
+    const normalized = normalizeDesktopSession(raw, now);
+    if (normalized.error) throw new HttpError(400, normalized.error);
+    incoming.push(normalized.session);
+  }
+  const incomingIds = new Set(incoming.map((session) => session.id));
+  if (incomingIds.size !== incoming.length) throw new HttpError(400, '桌面同步列表中存在重复记录');
+
+  const result = await env.DB.prepare(
+    `SELECT id, kind, started_at, ended_at, last_seen_at, note, source
+     FROM sessions WHERE user_id = ? AND id LIKE 'desktop-%'`,
+  )
+    .bind(device.id)
+    .all();
+  const existing = new Map((result.results ?? []).map((row) => [row.id, row]));
+  const statements = [];
+  let upserted = 0;
+  let unchanged = 0;
+  const upsertSql = `INSERT INTO sessions
+      (id, user_id, kind, started_at, ended_at, last_seen_at, note, source, created_at, updated_at)
+    VALUES (?, ?, ?, ?, ?, ?, ?, 'manual', ?, ?)
+    ON CONFLICT(id) DO UPDATE SET
+      kind = excluded.kind,
+      started_at = excluded.started_at,
+      ended_at = excluded.ended_at,
+      last_seen_at = excluded.last_seen_at,
+      note = excluded.note,
+      updated_at = excluded.updated_at
+    WHERE sessions.user_id = excluded.user_id`;
+  for (const session of incoming) {
+    if (!desktopSessionChanged(existing.get(session.id), session)) {
+      unchanged += 1;
+      continue;
+    }
+    statements.push(
+      env.DB.prepare(upsertSql).bind(
+        session.id,
+        device.id,
+        session.kind,
+        session.startedAt,
+        session.endedAt,
+        session.lastSeenAt,
+        session.note,
+        now,
+        now,
+      ),
+    );
+    upserted += 1;
+  }
+  let deleted = 0;
+  for (const id of new Set(deletedIds)) {
+    if (incomingIds.has(id) || !existing.has(id)) continue;
+    statements.push(
+      env.DB.prepare('DELETE FROM sessions WHERE id = ? AND user_id = ?').bind(id, device.id),
+    );
+    deleted += 1;
+  }
+  // D1 对单次 batch 的语句数有上限，分块写入可避免首次全量同步触顶。
+  for (let offset = 0; offset < statements.length; offset += 100) {
+    await env.DB.batch(statements.slice(offset, offset + 100));
+  }
+  return json({ ok: true, upserted, unchanged, deleted, serverTime: now });
+}
+
 async function route(request, env) {
   const url = new URL(request.url);
   const { pathname } = url;
@@ -735,6 +844,7 @@ async function route(request, env) {
   if (request.method === 'POST' && pathname === '/api/auth/register') return register(request, env);
   if (request.method === 'POST' && pathname === '/api/auth/login') return login(request, env);
   if (request.method === 'POST' && pathname === '/api/auth/logout') return logout(request, env);
+  if (request.method === 'POST' && pathname === '/api/desktop/sync') return syncDesktopSessions(request, env);
 
   if (request.method === 'GET' && pathname === '/api/me') {
     const user = await requireUser(request, env);
