@@ -5,6 +5,8 @@ import {
   normalizeRule,
   periodBounds,
   ruleFormula,
+  shanghaiDayKey,
+  shanghaiDayStartFromKey,
 } from './logic.js';
 
 const SESSION_TTL_MS = 30 * DAY_MS;
@@ -12,6 +14,11 @@ const HEARTBEAT_TIMEOUT_MS = 45_000;
 const MAX_NOTE_LENGTH = 300;
 const MAX_MANUAL_SESSION_MS = 7 * DAY_MS;
 const encoder = new TextEncoder();
+const SHENZHEN_WEATHER_URL = 'https://api.open-meteo.com/v1/forecast'
+  + '?latitude=22.5431&longitude=114.0579'
+  + '&current=temperature_2m,apparent_temperature,relative_humidity_2m,is_day,weather_code,wind_speed_10m'
+  + '&daily=temperature_2m_max,temperature_2m_min'
+  + '&timezone=Asia%2FShanghai&forecast_days=1';
 
 function json(data, status = 200, headers = {}) {
   return new Response(JSON.stringify(data), {
@@ -128,6 +135,69 @@ function publicSession(row) {
   };
 }
 
+function publicAdjustment(row) {
+  return {
+    day: row.day,
+    deltaMinutes: row.delta_minutes,
+    updatedAt: row.updated_at,
+  };
+}
+
+function weatherInfo(code, isDay) {
+  if (code === 0) return { condition: '晴', glyph: isDay ? '☀' : '☾' };
+  if (code === 1) return { condition: '晴间多云', glyph: isDay ? '☀' : '☾' };
+  if (code === 2) return { condition: '多云', glyph: '☁' };
+  if (code === 3) return { condition: '阴', glyph: '☁' };
+  if (code === 45 || code === 48) return { condition: '有雾', glyph: '≋' };
+  if ([51, 53, 55, 56, 57].includes(code)) return { condition: '毛毛雨', glyph: '☂' };
+  if ([61, 63, 65, 66, 67].includes(code)) return { condition: code >= 63 ? '中到大雨' : '小雨', glyph: '☂' };
+  if ([71, 73, 75, 77].includes(code)) return { condition: code >= 73 ? '中到大雪' : '小雪', glyph: '❄' };
+  if ([80, 81, 82].includes(code)) return { condition: '阵雨', glyph: '☂' };
+  if (code === 85 || code === 86) return { condition: '阵雪', glyph: '❄' };
+  if (code === 95 || code === 96 || code === 99) return { condition: '雷阵雨', glyph: 'ϟ' };
+  return { condition: '天气变化中', glyph: '◌' };
+}
+
+async function shenzhenWeather() {
+  let upstream;
+  try {
+    upstream = await fetch(SHENZHEN_WEATHER_URL, {
+      headers: { Accept: 'application/json', 'User-Agent': 'shizuo-timebook/1.0' },
+      signal: AbortSignal.timeout(8000),
+    });
+  } catch (error) {
+    console.error('Weather request failed', error);
+    return fail(503, '天气暂时无法获取');
+  }
+  if (!upstream.ok) return fail(503, '天气暂时无法获取');
+  let data;
+  try {
+    data = await upstream.json();
+  } catch {
+    return fail(503, '天气数据格式不正确');
+  }
+  const current = data.current;
+  if (!current || !Number.isFinite(Number(current.temperature_2m))) return fail(503, '天气数据不完整');
+  const code = Number(current.weather_code);
+  const isDay = Number(current.is_day) === 1;
+  const condition = weatherInfo(code, isDay);
+  const maybeNumber = (value) => (value != null && Number.isFinite(Number(value)) ? Number(value) : null);
+  return json({
+    city: '深圳',
+    temperature: maybeNumber(current.temperature_2m),
+    apparentTemperature: maybeNumber(current.apparent_temperature),
+    humidity: maybeNumber(current.relative_humidity_2m),
+    windSpeed: maybeNumber(current.wind_speed_10m),
+    isDay,
+    code,
+    ...condition,
+    high: maybeNumber(data.daily?.temperature_2m_max?.[0]),
+    low: maybeNumber(data.daily?.temperature_2m_min?.[0]),
+    observedAt: current.time ?? null,
+    source: 'Open-Meteo',
+  }, 200, { 'Cache-Control': 'public, max-age=600' });
+}
+
 async function authenticate(request, env) {
   const token = parseCookies(request).tb_session;
   if (!token) return null;
@@ -205,16 +275,28 @@ async function listUserSessions(env, userId) {
   return (result.results ?? []).map(publicSession);
 }
 
+async function listAdjustments(env, userId) {
+  const result = await env.DB.prepare(
+    `SELECT day, delta_minutes, updated_at
+     FROM daily_adjustments WHERE user_id = ? ORDER BY day ASC`,
+  )
+    .bind(userId)
+    .all();
+  return (result.results ?? []).map(publicAdjustment);
+}
+
 async function accountPayload(env, userRow) {
-  const [rule, sessions] = await Promise.all([
+  const [rule, sessions, adjustments] = await Promise.all([
     getRule(env, userRow.id),
     listUserSessions(env, userRow.id),
+    listAdjustments(env, userRow.id),
   ]);
   return {
     user: publicUser(userRow),
     rule,
     formula: ruleFormula(rule),
     sessions,
+    adjustments,
     serverTime: Date.now(),
   };
 }
@@ -443,6 +525,87 @@ async function deleteSession(request, env, user, id) {
   return json({ ok: true });
 }
 
+async function updateAdjustment(request, env, user) {
+  const body = await readJson(request);
+  const day = cleanText(body.day, 10);
+  const dayStart = shanghaiDayStartFromKey(day);
+  if (!Number.isFinite(dayStart)) throw new HttpError(400, '日期格式不正确');
+  const now = Date.now();
+  if (day > shanghaiDayKey(now)) throw new HttpError(400, '不能调整未来日期');
+  const minutes = Number(body.minutes);
+  if (!Number.isInteger(minutes) || minutes < 1 || minutes > 1440) {
+    throw new HttpError(400, '增减时长需为 1—1440 分钟的整数');
+  }
+  if (!['add', 'subtract'].includes(body.direction)) throw new HttpError(400, '请选择增加或减少');
+  const signedMinutes = body.direction === 'add' ? minutes : -minutes;
+
+  const [rule, sessions, existing] = await Promise.all([
+    getRule(env, user.id),
+    listUserSessions(env, user.id),
+    env.DB.prepare('SELECT delta_minutes FROM daily_adjustments WHERE user_id = ? AND day = ?')
+      .bind(user.id, day)
+      .first(),
+  ]);
+  const dayEnd = dayStart + DAY_MS;
+  const logicSessions = sessions.map((session) => ({
+    kind: session.kind,
+    started_at: session.startedAt,
+    ended_at: session.endedAt,
+    last_seen_at: session.lastSeenAt,
+  }));
+  const baseMinutes = calculateEffectiveMinutes(logicSessions, rule, dayStart, dayEnd, now);
+  const maximum = rule.dailyCapMinutes > 0 ? rule.dailyCapMinutes : Math.max(1440, baseMinutes);
+  const storedDelta = Number(existing?.delta_minutes ?? 0);
+  const currentMinutes = existing
+    ? Math.min(maximum, Math.max(0, baseMinutes + storedDelta))
+    : baseMinutes;
+  const effectiveMinutes = Math.min(maximum, Math.max(0, currentMinutes + signedMinutes));
+  if (effectiveMinutes === currentMinutes) {
+    throw new HttpError(
+      409,
+      signedMinutes > 0 ? '这一天已经达到当前规则允许的时长上限' : '这一天已经是 0 分钟，无法继续减少',
+    );
+  }
+  const deltaMinutes = effectiveMinutes - baseMinutes;
+  if (deltaMinutes === 0) {
+    await env.DB.prepare('DELETE FROM daily_adjustments WHERE user_id = ? AND day = ?')
+      .bind(user.id, day)
+      .run();
+  } else {
+    await env.DB.prepare(
+      `INSERT INTO daily_adjustments (user_id, day, delta_minutes, updated_at)
+       VALUES (?, ?, ?, ?)
+       ON CONFLICT(user_id, day) DO UPDATE SET
+         delta_minutes = excluded.delta_minutes,
+         updated_at = excluded.updated_at`,
+    )
+      .bind(user.id, day, deltaMinutes, now)
+      .run();
+  }
+  return json({
+    day,
+    adjustment: deltaMinutes === 0 ? null : { day, deltaMinutes, updatedAt: now },
+    baseMinutes,
+    effectiveMinutes,
+    appliedMinutes: effectiveMinutes - currentMinutes,
+  });
+}
+
+async function clearAdjustment(request, env, user, rawDay) {
+  let decoded;
+  try {
+    decoded = decodeURIComponent(rawDay);
+  } catch {
+    throw new HttpError(400, '日期格式不正确');
+  }
+  const day = cleanText(decoded, 10);
+  if (!Number.isFinite(shanghaiDayStartFromKey(day))) throw new HttpError(400, '日期格式不正确');
+  await env.DB.prepare('DELETE FROM daily_adjustments WHERE user_id = ? AND day = ?')
+    .bind(user.id, day)
+    .run();
+  return json({ ok: true, day });
+}
+
 async function leaderboard(request, env, user, url) {
   const period = url.searchParams.get('period') ?? 'week';
   if (!['week', 'month', 'all'].includes(period)) throw new HttpError(400, '排行榜周期不正确');
@@ -461,14 +624,33 @@ async function leaderboard(request, env, user, url) {
   )
     .bind(ACTIVE_GRACE_MS, bounds.start)
     .all();
+  const adjustments = await env.DB.prepare(
+    `SELECT user_id, day, delta_minutes
+     FROM daily_adjustments
+     WHERE day >= ? AND day <= ?`,
+  )
+    .bind(shanghaiDayKey(bounds.start), shanghaiDayKey(bounds.end - 1))
+    .all();
   const byUser = new Map();
   for (const session of sessions.results ?? []) {
     if (!byUser.has(session.user_id)) byUser.set(session.user_id, []);
     byUser.get(session.user_id).push(session);
   }
+  const adjustmentsByUser = new Map();
+  for (const adjustment of adjustments.results ?? []) {
+    if (!adjustmentsByUser.has(adjustment.user_id)) adjustmentsByUser.set(adjustment.user_id, []);
+    adjustmentsByUser.get(adjustment.user_id).push(adjustment);
+  }
   const ranked = (users.results ?? []).map((row) => {
     const rule = normalizeRule(row);
-    const minutes = calculateEffectiveMinutes(byUser.get(row.id) ?? [], rule, bounds.start, bounds.end, now);
+    const minutes = calculateEffectiveMinutes(
+      byUser.get(row.id) ?? [],
+      rule,
+      bounds.start,
+      bounds.end,
+      now,
+      adjustmentsByUser.get(row.id) ?? [],
+    );
     return {
       id: row.id,
       displayName: row.display_name,
@@ -486,6 +668,7 @@ async function route(request, env) {
   const url = new URL(request.url);
   const { pathname } = url;
   if (request.method === 'GET' && pathname === '/api/health') return json({ ok: true, time: Date.now() });
+  if (request.method === 'GET' && pathname === '/api/weather') return shenzhenWeather();
   if (request.method === 'POST' && pathname === '/api/auth/register') return register(request, env);
   if (request.method === 'POST' && pathname === '/api/auth/login') return login(request, env);
   if (request.method === 'POST' && pathname === '/api/auth/logout') return logout(request, env);
@@ -516,6 +699,15 @@ async function route(request, env) {
   if (request.method === 'POST' && pathname === '/api/sessions') {
     const user = await requireUser(request, env);
     return addManualSession(request, env, user);
+  }
+  if (request.method === 'POST' && pathname === '/api/adjustments') {
+    const user = await requireUser(request, env);
+    return updateAdjustment(request, env, user);
+  }
+  const adjustmentMatch = pathname.match(/^\/api\/adjustments\/([^/]+)$/);
+  if (request.method === 'DELETE' && adjustmentMatch) {
+    const user = await requireUser(request, env);
+    return clearAdjustment(request, env, user, adjustmentMatch[1]);
   }
   const sessionMatch = pathname.match(/^\/api\/sessions\/([^/]+)$/);
   if (request.method === 'DELETE' && sessionMatch) {

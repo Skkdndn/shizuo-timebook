@@ -7,6 +7,8 @@ import {
   formatMinutes,
   periodBounds,
   ruleFormula,
+  shanghaiDayKey,
+  shanghaiDayStartFromKey,
 } from '../src/logic.js';
 
 const shanghai = (iso) => Date.parse(iso);
@@ -49,6 +51,52 @@ test('active sessions stop at heartbeat grace and never count until now indefini
   const start = now - 20 * MINUTE_MS;
   const active = session('screen', start, null, { last_seen_at: now - 10 * MINUTE_MS });
   assert.equal(calculateEffectiveMinutes([active], {}, 0, now, now), 10);
+});
+
+test('daily adjustments can increase and decrease one selected date without affecting another', () => {
+  const day = shanghai('2026-12-21T01:00:00Z');
+  const nextDay = day + DAY_MS;
+  const minutes = 45 * MINUTE_MS;
+  const sessions = [
+    session('screen', day, day + minutes),
+    session('screen', nextDay, nextDay + minutes),
+  ];
+  const key = shanghaiDayKey(day);
+  const rangeStart = shanghaiDayStartFromKey(key);
+  const rangeEnd = rangeStart + DAY_MS;
+
+  assert.equal(calculateEffectiveMinutes(sessions, {}, rangeStart, rangeEnd, rangeEnd, []), 45);
+  assert.equal(calculateEffectiveMinutes(
+    sessions, {}, rangeStart, rangeEnd, rangeEnd, [{ day: key, delta_minutes: 30 }],
+  ), 75);
+  assert.equal(calculateEffectiveMinutes(
+    sessions, {}, rangeStart, rangeEnd, rangeEnd, [{ day: key, delta_minutes: -75 }],
+  ), 0);
+  assert.equal(calculateEffectiveMinutes(
+    sessions, {}, rangeStart, rangeEnd, rangeEnd, [{ day: shanghaiDayKey(nextDay), delta_minutes: 30 }],
+  ), 45);
+});
+
+test('daily adjustments respect the rule cap and cannot make a day negative', () => {
+  const day = shanghai('2026-12-21T01:00:00Z');
+  const start = day - 8 * 60 * MINUTE_MS;
+  const end = start + 2 * DAY_MS;
+  const sessions = [session('screen', day, day + 40 * MINUTE_MS)];
+  const rule = { screenPercent: 100, gamePercent: 100, dailyCapMinutes: 60 };
+  const key = shanghaiDayKey(day);
+  assert.equal(calculateEffectiveMinutes(
+    sessions, rule, start, end, end, [{ day: key, delta_minutes: 90 }],
+  ), 60);
+  assert.equal(calculateEffectiveMinutes(
+    sessions, rule, start, end, end, [{ day: key, delta_minutes: -90 }],
+  ), 0);
+});
+
+test('selected date keys round-trip at Shanghai midnight', () => {
+  const start = shanghaiDayStartFromKey('2026-12-26');
+  assert.equal(new Date(start).toISOString(), '2026-12-25T16:00:00.000Z');
+  assert.equal(shanghaiDayKey(start), '2026-12-26');
+  assert.equal(Number.isNaN(shanghaiDayStartFromKey('2026-02-30')), true);
 });
 
 test('Shanghai week and month bounds are stable', () => {

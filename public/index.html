@@ -64,7 +64,18 @@
 
     <section id="app-view" class="app-layout" hidden>
       <div class="welcome-row">
-        <div><p class="eyebrow">TODAY MATTERS</p><h1>今天，也在积累。</h1><p class="muted" id="today-caption"></p></div>
+        <div class="welcome-copy">
+          <p class="eyebrow">TODAY · SHENZHEN</p>
+          <div class="date-weather-row">
+            <h1 id="today-date">今日</h1>
+            <div class="weather-card" id="weather-card" aria-live="polite" title="天气数据来自 Open-Meteo">
+              <span class="weather-glyph" id="weather-glyph" aria-hidden="true">◌</span>
+              <div class="weather-temperature"><small>深圳</small><strong id="weather-temperature">--°</strong></div>
+              <div class="weather-meta"><b id="weather-condition">正在获取天气…</b><span id="weather-range">实时天气</span></div>
+            </div>
+          </div>
+          <p class="muted" id="today-caption"></p>
+        </div>
         <button class="button primary" id="manual-button" type="button">＋ 补录记录</button>
       </div>
 
@@ -134,19 +145,6 @@
         </section>
       </div>
 
-      <section class="panel leaderboard-panel" aria-labelledby="leaderboard-title">
-        <div class="panel-heading leaderboard-head">
-          <div><p class="eyebrow">LEADERBOARD</p><h2 id="leaderboard-title">有效时间排行榜</h2><p class="muted small-text">按北京时间自然周、自然月计算；数值来自各自生效的统计规则。</p></div>
-          <div class="segmented compact" id="leaderboard-period" role="tablist" aria-label="排行榜周期">
-            <button class="selected" type="button" data-period="week">本周</button>
-            <button type="button" data-period="month">本月</button>
-            <button type="button" data-period="all">累计</button>
-          </div>
-        </div>
-        <div id="leaderboard-list" class="leaderboard-list"></div>
-        <p class="fine-print">同一分钟先达到者不会覆盖彼此；排行榜按有效分钟数排序。当前版本展示前 100 名。</p>
-      </section>
-
       <section class="panel calendar-panel" aria-labelledby="calendar-title">
         <div class="panel-heading">
           <div><p class="eyebrow">DAILY RHYTHM</p><h2 id="calendar-title">每天的积累</h2><p class="muted small-text" id="calendar-summary"></p></div>
@@ -173,14 +171,45 @@
         <p class="fine-print">按北京时间自然日计算，无记录日期也计入；当前月统计至今天。每个自然日先应用你的规则，再汇总。</p>
       </section>
 
-      <section class="panel records-panel" aria-labelledby="records-title">
-        <div class="panel-heading">
-          <div><p class="eyebrow">RECORDS</p><h2 id="records-title">全部记录</h2></div>
-          <div class="record-filters">
-            <select id="record-kind-filter" aria-label="筛选记录类型"><option value="">全部类型</option><option value="screen">屏幕时间</option><option value="game">游戏时间</option></select>
-            <button class="button ghost small" id="refresh-button" type="button">刷新</button>
+      <section class="panel leaderboard-panel" aria-labelledby="leaderboard-title">
+        <div class="panel-heading leaderboard-head">
+          <div><p class="eyebrow">LEADERBOARD</p><h2 id="leaderboard-title">有效时间排行榜</h2><p class="muted small-text">按北京时间自然周、自然月计算；数值来自各自生效的统计规则与每日调整。</p></div>
+          <div class="segmented compact" id="leaderboard-period" role="tablist" aria-label="排行榜周期">
+            <button class="selected" type="button" data-period="week">本周</button>
+            <button type="button" data-period="month">本月</button>
+            <button type="button" data-period="all">累计</button>
           </div>
         </div>
+        <div id="leaderboard-list" class="leaderboard-list"></div>
+        <p class="fine-print">同一分钟先达到者不会覆盖彼此；排行榜按有效分钟数排序。当前版本展示前 100 名。</p>
+      </section>
+
+      <section class="panel records-panel" aria-labelledby="records-title">
+        <div class="panel-heading records-head">
+          <div><p class="eyebrow">SELECTED DAY</p><h2 id="records-title">每日时长</h2><p class="muted small-text">只显示选中日期；可直接输入要增加或减少的时长。</p></div>
+          <label class="selected-date-picker">选中日期<input id="record-date" type="date" required></label>
+        </div>
+        <div class="day-editor">
+          <div class="day-editor-summary">
+            <span id="selected-date-label">今天</span>
+            <strong id="selected-day-total">0 分钟</strong>
+            <small id="selected-day-breakdown"></small>
+          </div>
+          <form id="day-adjust-form" class="day-adjust-form">
+            <div class="adjust-fields">
+              <span>调整有效时长</span>
+              <label>小时<input id="adjust-hours" name="hours" type="number" min="0" max="24" step="1" value="0" inputmode="numeric"></label>
+              <label>分钟<input id="adjust-minutes" name="minutes" type="number" min="0" max="59" step="1" value="30" inputmode="numeric"></label>
+            </div>
+            <div class="adjust-actions">
+              <button class="button primary" type="submit" data-direction="add">＋ 增加</button>
+              <button class="button subtract" type="submit" data-direction="subtract">− 减少</button>
+              <button class="button ghost small" id="clear-adjustment" type="button" disabled>清除调整</button>
+            </div>
+            <p class="form-error" id="adjust-error" role="alert"></p>
+          </form>
+        </div>
+        <div class="selected-records-head"><h3>当天原始计时</h3><span id="selected-record-count"></span></div>
         <div id="record-list" class="record-list"></div>
       </section>
     </section>

@@ -10,6 +10,7 @@ import {
   sessionEnd,
   shanghaiDayKey,
   shanghaiDayStart,
+  shanghaiDayStartFromKey,
 } from '/time.js';
 
 const $ = (id) => document.getElementById(id);
@@ -25,7 +26,11 @@ const state = {
   leaderboardLoading: false,
   calendarYear: new Date().getFullYear(),
   selectedDay: null,
-  recordFilter: '',
+  weather: null,
+  weatherLoading: false,
+  weatherError: false,
+  weatherFetchedAt: 0,
+  adjustBusy: false,
   timerBusy: false,
   refreshing: null,
   heartbeatBusy: false,
@@ -97,6 +102,33 @@ function formatLongDate(epoch) {
   }).format(new Date(epoch));
 }
 
+function formatHeroDate(epoch) {
+  const date = new Intl.DateTimeFormat('zh-CN', {
+    timeZone: 'Asia/Shanghai',
+    month: 'long',
+    day: 'numeric',
+  }).format(new Date(epoch));
+  const weekday = new Intl.DateTimeFormat('zh-CN', {
+    timeZone: 'Asia/Shanghai',
+    weekday: 'long',
+  }).format(new Date(epoch));
+  return `${date} · ${weekday}`;
+}
+
+function formatShortDate(epoch) {
+  return new Intl.DateTimeFormat('zh-CN', {
+    timeZone: 'Asia/Shanghai',
+    month: 'numeric',
+    day: 'numeric',
+    weekday: 'short',
+  }).format(new Date(epoch));
+}
+
+function formatSignedMinutes(minutes) {
+  if (!minutes) return '0 分钟';
+  return `${minutes > 0 ? '+' : '−'}${formatMinutes(Math.abs(minutes))}`;
+}
+
 function formatMonth(epoch) {
   return new Intl.DateTimeFormat('zh-CN', {
     timeZone: 'Asia/Shanghai',
@@ -143,6 +175,14 @@ function activeSessions() {
   return (state.account?.sessions ?? []).filter((session) => session.endedAt == null);
 }
 
+function currentAdjustments() {
+  return state.account?.adjustments ?? [];
+}
+
+function adjustmentForDay(dayKey) {
+  return currentAdjustments().find((item) => item.day === dayKey)?.deltaMinutes ?? 0;
+}
+
 function showAuth(mode = 'login') {
   state.account = null;
   $('app-view').hidden = true;
@@ -159,6 +199,7 @@ function showAuth(mode = 'login') {
 
 function applyAccount(account, preserveRuleForm = false) {
   state.account = account;
+  if (state.selectedDay == null) state.selectedDay = shanghaiDayStart(Date.now());
   const { user } = account;
   $('auth-view').hidden = true;
   $('app-view').hidden = false;
@@ -167,6 +208,7 @@ function applyAccount(account, preserveRuleForm = false) {
   $('user-avatar').textContent = [...user.displayName][0]?.toUpperCase() ?? '时';
   if (!preserveRuleForm) fillRuleForm(account.rule);
   renderAll();
+  loadWeather();
 }
 
 function fillRuleForm(rule) {
@@ -192,24 +234,73 @@ function renderFormulaPreview() {
 
 function renderAll() {
   if (!state.account) return;
+  renderDateHeader();
+  renderWeather();
   renderLive();
   renderCalendar();
   renderAverages();
   renderRecords();
   renderLeaderboard();
-  $('today-caption').textContent = `${formatLongDate(Date.now())} · 规则由你决定，榜单按北京时间更新`;
+}
+
+function renderDateHeader(now = Date.now()) {
+  $('today-date').textContent = formatHeroDate(now);
+  const year = new Intl.DateTimeFormat('en', { timeZone: 'Asia/Shanghai', year: 'numeric' }).format(new Date(now));
+  $('today-caption').textContent = `${year} 年 · 每个自然日按你的规则计算，榜单按北京时间更新`;
+}
+
+function renderWeather() {
+  if (!state.account) return;
+  if (state.weather) {
+    const weather = state.weather;
+    $('weather-card').classList.remove('unavailable');
+    $('weather-glyph').textContent = weather.glyph;
+    $('weather-temperature').textContent = `${Math.round(weather.temperature)}°`;
+    $('weather-condition').textContent = weather.condition;
+    const range = weather.high != null && weather.low != null
+      ? `今日 ${Math.round(weather.low)}°–${Math.round(weather.high)}°`
+      : '实时天气';
+    const apparent = weather.apparentTemperature != null
+      ? ` · 体感 ${Math.round(weather.apparentTemperature)}°`
+      : '';
+    $('weather-range').textContent = `${range}${apparent}`;
+    $('weather-card').title = `深圳实时天气 · 数据来自 ${weather.source ?? 'Open-Meteo'}`;
+  } else if (state.weatherError) {
+    $('weather-card').classList.add('unavailable');
+    $('weather-glyph').textContent = '◌';
+    $('weather-temperature').textContent = '--°';
+    $('weather-condition').textContent = '深圳天气暂不可用';
+    $('weather-range').textContent = '稍后会自动重试';
+  }
+}
+
+async function loadWeather(force = false) {
+  if (!state.account || state.weatherLoading) return;
+  if (!force && state.weather && Date.now() - state.weatherFetchedAt < 10 * 60_000) return;
+  state.weatherLoading = true;
+  state.weatherError = false;
+  try {
+    state.weather = await api('/api/weather');
+    state.weatherFetchedAt = Date.now();
+  } catch {
+    state.weatherError = true;
+  } finally {
+    state.weatherLoading = false;
+    renderWeather();
+  }
 }
 
 function renderMetrics(now = Date.now()) {
   if (!state.account) return;
   const { sessions, rule } = state.account;
+  const adjustments = currentAdjustments();
   const today = periodBounds('day', now);
   const week = periodBounds('week', now);
   const month = periodBounds('month', now);
-  $('metric-today').textContent = formatMinutes(effectiveMinutes(sessions, rule, today.start, today.end, now));
-  $('metric-week').textContent = formatMinutes(effectiveMinutes(sessions, rule, week.start, week.end, now));
-  $('metric-month').textContent = formatMinutes(effectiveMinutes(sessions, rule, month.start, month.end, now));
-  $('metric-all').textContent = formatMinutes(effectiveMinutes(sessions, rule, 0, now + 1, now));
+  $('metric-today').textContent = formatMinutes(effectiveMinutes(sessions, rule, today.start, today.end, now, adjustments));
+  $('metric-week').textContent = formatMinutes(effectiveMinutes(sessions, rule, week.start, week.end, now, adjustments));
+  $('metric-month').textContent = formatMinutes(effectiveMinutes(sessions, rule, month.start, month.end, now, adjustments));
+  $('metric-all').textContent = formatMinutes(effectiveMinutes(sessions, rule, 0, now + 1, now, adjustments));
   const screen = rawMinutes(sessions, 'screen', today.start, today.end, now);
   const game = rawMinutes(sessions, 'game', today.start, today.end, now);
   $('metric-today-detail').textContent = `今日屏幕 ${formatMinutes(screen)} · 游戏 ${formatMinutes(game)}`;
@@ -318,6 +409,7 @@ function calendarLevel(minutes) {
 function renderCalendar(now = Date.now()) {
   if (!state.account) return;
   const { sessions, rule } = state.account;
+  const adjustments = currentAdjustments();
   const currentYear = Number(new Intl.DateTimeFormat('en', {
     timeZone: 'Asia/Shanghai', year: 'numeric',
   }).format(new Date(now)));
@@ -326,6 +418,9 @@ function renderCalendar(now = Date.now()) {
     years.add(Number(new Intl.DateTimeFormat('en', {
       timeZone: 'Asia/Shanghai', year: 'numeric',
     }).format(new Date(session.startedAt))));
+  }
+  for (const adjustment of adjustments) {
+    years.add(Number(adjustment.day.slice(0, 4)));
   }
   $('calendar-year').innerHTML = [...years].sort((a, b) => b - a)
     .map((year) => `<option value="${year}" ${year === state.calendarYear ? 'selected' : ''}>${year} 年</option>`).join('');
@@ -341,7 +436,7 @@ function renderCalendar(now = Date.now()) {
       days.push({ empty: true, epoch: cursor });
       continue;
     }
-    const minutes = cursor > today ? 0 : effectiveMinutes(sessions, rule, cursor, cursor + DAY_MS, now);
+    const minutes = cursor > today ? 0 : effectiveMinutes(sessions, rule, cursor, cursor + DAY_MS, now, adjustments);
     total += minutes;
     if (minutes > 0) recordedDays += 1;
     days.push({ epoch: cursor, minutes });
@@ -371,7 +466,7 @@ function renderDayDetail(dayEpoch, now = Date.now()) {
   if (!state.account) return;
   const { sessions, rule } = state.account;
   const end = dayEpoch + DAY_MS;
-  const minutes = effectiveMinutes(sessions, rule, dayEpoch, end, now);
+  const minutes = effectiveMinutes(sessions, rule, dayEpoch, end, now, currentAdjustments());
   const items = sessions.map((session) => {
     const left = Math.max(session.startedAt, dayEpoch);
     const right = Math.min(sessionEnd(session, now), end);
@@ -385,19 +480,24 @@ function renderDayDetail(dayEpoch, now = Date.now()) {
 function renderAverages(now = Date.now()) {
   if (!state.account) return;
   const { sessions, rule } = state.account;
-  if (!sessions.length) {
+  const adjustments = currentAdjustments();
+  if (!sessions.length && !adjustments.length) {
     $('average-cards').innerHTML = '<div class="record-empty">开始记录后，这里会显示统计以来和每月的日均有效时长。</div>';
     return;
   }
-  const first = shanghaiDayStart(Math.min(...sessions.map((session) => session.startedAt)));
+  const starts = [
+    ...sessions.map((session) => shanghaiDayStart(session.startedAt)),
+    ...adjustments.map((adjustment) => shanghaiDayStartFromKey(adjustment.day)).filter(Number.isFinite),
+  ];
+  const first = Math.min(...starts);
   const today = shanghaiDayStart(now);
   const overallDays = Math.round((today + DAY_MS - first) / DAY_MS);
-  const overallMinutes = effectiveMinutes(sessions, rule, first, today + DAY_MS, now);
+  const overallMinutes = effectiveMinutes(sessions, rule, first, today + DAY_MS, now, adjustments);
   const months = [];
   for (let cursor = monthStartShanghai(first); cursor <= today; cursor = nextMonthShanghai(cursor)) {
     const end = Math.min(nextMonthShanghai(cursor), today + DAY_MS);
     const days = Math.round((end - cursor) / DAY_MS);
-    const minutes = effectiveMinutes(sessions, rule, cursor, end, now);
+    const minutes = effectiveMinutes(sessions, rule, cursor, end, now, adjustments);
     months.push({ cursor, end, days, minutes });
   }
   const overallCard = `<article class="average-card overall"><span>统计以来</span><strong>${formatMinutes(overallMinutes / Math.max(1, overallDays))}</strong><small>${formatDateTime(first, { year: 'numeric', hour: undefined, minute: undefined })} — 今天 · ${overallDays} 天</small></article>`;
@@ -405,27 +505,49 @@ function renderAverages(now = Date.now()) {
   $('average-cards').innerHTML = overallCard + monthCards;
 }
 
-function renderRecords() {
+function renderRecords(now = Date.now()) {
   if (!state.account) return;
-  const sessions = [...state.account.sessions]
-    .filter((session) => !state.recordFilter || session.kind === state.recordFilter)
-    .sort((left, right) => right.startedAt - left.startedAt);
-  if (!sessions.length) {
-    $('record-list').innerHTML = '<div class="record-empty">还没有记录。点击“补录记录”，或在页面内开始计时。</div>';
+  const { sessions, rule } = state.account;
+  const dayStart = state.selectedDay ?? shanghaiDayStart(now);
+  state.selectedDay = dayStart;
+  const dayEnd = dayStart + DAY_MS;
+  const dayKey = shanghaiDayKey(dayStart);
+  const baseMinutes = effectiveMinutes(sessions, rule, dayStart, dayEnd, now);
+  const effective = effectiveMinutes(sessions, rule, dayStart, dayEnd, now, currentAdjustments());
+  const delta = adjustmentForDay(dayKey);
+  const screen = rawMinutes(sessions, 'screen', dayStart, dayEnd, now);
+  const game = rawMinutes(sessions, 'game', dayStart, dayEnd, now);
+  const isToday = dayStart === shanghaiDayStart(now);
+  $('record-date').max = shanghaiDayKey(now);
+  $('record-date').value = dayKey;
+  $('selected-date-label').textContent = isToday ? `今天 · ${formatShortDate(dayStart)}` : formatLongDate(dayStart);
+  $('selected-day-total').textContent = formatMinutes(effective);
+  const ruleNote = baseMinutes === Math.max(0, screen - game)
+    ? ''
+    : ` · 规则折算 ${formatMinutes(baseMinutes)}`;
+  $('selected-day-breakdown').textContent = `屏幕 ${formatMinutes(screen)} · 游戏 ${formatMinutes(game)}${ruleNote} · ${delta ? `手动调整 ${formatSignedMinutes(delta)}` : '未手动调整'}`;
+  $('clear-adjustment').disabled = state.adjustBusy || delta === 0;
+  $('clear-adjustment').textContent = delta ? `清除 ${formatSignedMinutes(delta)} 的调整` : '清除调整';
+
+  const items = sessions.map((session) => {
+    const left = Math.max(session.startedAt, dayStart);
+    const right = Math.min(sessionEnd(session, now), dayEnd);
+    return { session, left, right };
+  }).filter((item) => item.right > item.left)
+    .sort((left, right) => left.left - right.left);
+  $('selected-record-count').textContent = `${items.length} 条`;
+  if (!items.length) {
+    $('record-list').innerHTML = `<div class="record-empty">${delta ? '这一天没有原始计时，仅包含上方的手动调整。' : '这一天还没有记录，可在上方输入时长并点击增加。'}</div>`;
     return;
   }
-  const now = Date.now();
-  $('record-list').innerHTML = sessions.slice(0, 300).map((session) => {
+  $('record-list').innerHTML = items.map(({ session, left, right }) => {
     const active = session.endedAt == null;
-    const end = active ? sessionEnd(session, now) : session.endedAt;
-    const dateText = new Intl.DateTimeFormat('zh-CN', {
-      timeZone: 'Asia/Shanghai', month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit', hour12: false,
-    }).format(new Date(session.startedAt));
-    const endText = active ? '进行中' : formatDateTime(end);
+    const startText = formatTime(left);
+    const endText = active ? '进行中' : formatTime(right);
     return `<div class="record-row">
       <span class="kind-badge ${session.kind}">${session.kind === 'screen' ? '屏幕时间' : '游戏时间'}</span>
-      <div class="record-main"><strong>${escapeHtml(dateText)} → ${escapeHtml(endText)}</strong><small>${escapeHtml(session.note) || '未填写备注'} · ${session.source === 'manual' ? '补录' : '在线计时'}</small></div>
-      <span class="record-duration">${formatDuration(session.startedAt, end)}</span>
+      <div class="record-main"><strong>${escapeHtml(startText)} → ${escapeHtml(endText)}</strong><small>${escapeHtml(session.note) || '未填写备注'} · ${session.source === 'manual' ? '补录' : '在线计时'}</small></div>
+      <span class="record-duration">${formatDuration(left, right)}</span>
       ${active ? '<span></span>' : `<button class="record-delete" type="button" data-delete-session="${escapeHtml(session.id)}">删除</button>`}
     </div>`;
   }).join('');
@@ -479,6 +601,7 @@ async function saveRule(event) {
     renderLive();
     renderCalendar();
     renderAverages();
+    renderRecords();
     await loadLeaderboard();
     toast('规则已保存，全部时长与排行榜已重算');
   } catch (error) {
@@ -533,6 +656,64 @@ async function deleteSession(id) {
     toast('记录已删除');
   } catch (error) {
     toast(error.message, true);
+  }
+}
+
+function selectedDayKey() {
+  return shanghaiDayKey(state.selectedDay ?? shanghaiDayStart(Date.now()));
+}
+
+async function saveDayAdjustment(event) {
+  event.preventDefault();
+  if (state.adjustBusy) return;
+  const form = $('day-adjust-form');
+  const direction = event.submitter?.dataset.direction;
+  if (!direction) return;
+  const hours = Number(form.elements.hours.value || 0);
+  const minutes = Number(form.elements.minutes.value || 0);
+  if (!Number.isInteger(hours) || !Number.isInteger(minutes) || hours < 0 || hours > 24 || minutes < 0 || minutes > 59) {
+    $('adjust-error').textContent = '请输入整数小时和 0—59 分钟';
+    return;
+  }
+  const total = hours * 60 + minutes;
+  if (total < 1 || total > 1440) {
+    $('adjust-error').textContent = '一次可增加或减少 1 分钟至 24 小时';
+    return;
+  }
+  $('adjust-error').textContent = '';
+  state.adjustBusy = true;
+  $('day-adjust-form').querySelectorAll('button[type="submit"]').forEach((button) => { button.disabled = true; });
+  try {
+    const result = await api('/api/adjustments', {
+      method: 'POST',
+      body: { day: selectedDayKey(), direction, minutes: total },
+    });
+    await refreshAccount({ leaderboard: false, preserveRuleForm: true });
+    await loadLeaderboard();
+    toast(`${formatShortDate(state.selectedDay)} 有效时长已${direction === 'add' ? '增加' : '减少'} ${formatMinutes(Math.abs(result.appliedMinutes))}`);
+  } catch (error) {
+    $('adjust-error').textContent = error.message;
+  } finally {
+    state.adjustBusy = false;
+    $('day-adjust-form').querySelectorAll('button[type="submit"]').forEach((button) => { button.disabled = false; });
+    renderRecords();
+  }
+}
+
+async function clearDayAdjustment() {
+  if (state.adjustBusy || adjustmentForDay(selectedDayKey()) === 0) return;
+  state.adjustBusy = true;
+  renderRecords();
+  try {
+    await api(`/api/adjustments/${encodeURIComponent(selectedDayKey())}`, { method: 'DELETE' });
+    await refreshAccount({ leaderboard: false, preserveRuleForm: true });
+    await loadLeaderboard();
+    toast('已清除这一天的手动调整');
+  } catch (error) {
+    toast(error.message, true);
+  } finally {
+    state.adjustBusy = false;
+    renderRecords();
   }
 }
 
@@ -645,9 +826,17 @@ $('leaderboard-period').addEventListener('click', (event) => {
 
 $('calendar-year').addEventListener('change', (event) => {
   state.calendarYear = Number(event.target.value);
-  state.selectedDay = null;
+  const selectedYear = state.selectedDay == null ? null : Number(shanghaiDayKey(state.selectedDay).slice(0, 4));
+  if (selectedYear !== state.calendarYear) {
+    const today = shanghaiDayStart(Date.now());
+    const currentYear = Number(shanghaiDayKey(today).slice(0, 4));
+    state.selectedDay = state.calendarYear === currentYear
+      ? today
+      : shanghaiDayStartFromKey(`${state.calendarYear}-01-01`);
+  }
   $('day-detail').hidden = true;
   renderCalendar();
+  renderRecords();
 });
 
 $('heatmap-cells').addEventListener('click', (event) => {
@@ -658,20 +847,35 @@ $('heatmap-cells').addEventListener('click', (event) => {
     cell.classList.toggle('selected', Number(cell.dataset.day) === state.selectedDay);
   });
   renderDayDetail(state.selectedDay);
+  renderRecords();
+});
+
+$('record-date').addEventListener('change', (event) => {
+  const key = event.target.value;
+  const dayStart = shanghaiDayStartFromKey(key);
+  if (!Number.isFinite(dayStart)) return;
+  if (key > shanghaiDayKey(Date.now())) {
+    $('adjust-error').textContent = '不能选择未来日期';
+    event.target.value = selectedDayKey();
+    return;
+  }
+  state.selectedDay = dayStart;
+  state.calendarYear = Number(key.slice(0, 4));
+  $('adjust-error').textContent = '';
+  $('day-detail').hidden = true;
+  renderCalendar();
+  renderRecords();
 });
 
 $('manual-button').addEventListener('click', openManualDialog);
 $('manual-close').addEventListener('click', () => $('manual-dialog').close());
 $('manual-form').addEventListener('submit', saveManualSession);
-$('record-kind-filter').addEventListener('change', (event) => {
-  state.recordFilter = event.target.value;
-  renderRecords();
-});
+$('day-adjust-form').addEventListener('submit', saveDayAdjustment);
+$('clear-adjustment').addEventListener('click', clearDayAdjustment);
 $('record-list').addEventListener('click', (event) => {
   const button = event.target.closest('[data-delete-session]');
   if (button) deleteSession(button.dataset.deleteSession);
 });
-$('refresh-button').addEventListener('click', () => refreshAccount());
 
 document.addEventListener('visibilitychange', () => {
   if (!document.hidden && state.account) refreshAccount({ preserveRuleForm: true });

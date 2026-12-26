@@ -40,6 +40,12 @@ export function shanghaiDayKey(epochMs) {
   return new Date(epochMs + SHANGHAI_OFFSET_MS).toISOString().slice(0, 10);
 }
 
+export function shanghaiDayStartFromKey(day) {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(String(day))) return Number.NaN;
+  const start = Date.parse(`${day}T00:00:00+08:00`);
+  return Number.isFinite(start) && shanghaiDayKey(start) === day ? start : Number.NaN;
+}
+
 export function nextShanghaiDayStart(epochMs) {
   const shifted = epochMs + SHANGHAI_OFFSET_MS;
   const start = Math.floor(shifted / DAY_MS) * DAY_MS;
@@ -75,7 +81,14 @@ export function ruleFormula(ruleInput) {
   return `每日有效分钟 = max(0, 屏幕时间 × ${rule.screenPercent}% − 游戏时间 × ${rule.gamePercent}%)${cap}${minimum}`;
 }
 
-export function calculateEffectiveMinutes(sessions, ruleInput, start, end, now = Date.now()) {
+export function calculateEffectiveMinutes(
+  sessions,
+  ruleInput,
+  start,
+  end,
+  now = Date.now(),
+  adjustments = [],
+) {
   const rule = normalizeRule(ruleInput);
   const days = new Map();
   const minimumMs = rule.minimumSessionMinutes * MINUTE_MS;
@@ -99,12 +112,27 @@ export function calculateEffectiveMinutes(sessions, ruleInput, start, end, now =
     }
   }
 
+  const deltaByDay = new Map();
+  for (const adjustment of adjustments ?? []) {
+    const day = String(adjustment.day ?? '');
+    const delta = Number(adjustment.delta_minutes ?? adjustment.deltaMinutes ?? 0);
+    const dayStart = shanghaiDayStartFromKey(day);
+    if (!Number.isInteger(delta) || !Number.isFinite(dayStart)) continue;
+    if (dayStart + DAY_MS <= start || dayStart >= end) continue;
+    deltaByDay.set(day, (deltaByDay.get(day) ?? 0) + delta);
+    if (!days.has(day)) days.set(day, { screenMs: 0, gameMs: 0 });
+  }
+
   let totalMinutes = 0;
-  for (const { screenMs, gameMs } of days.values()) {
+  for (const [dayKey, { screenMs, gameMs }] of days) {
     const countedScreen = Math.floor((screenMs * rule.screenPercent) / 100 / MINUTE_MS);
     const deductedGame = Math.floor((gameMs * rule.gamePercent) / 100 / MINUTE_MS);
     let dayMinutes = Math.max(0, countedScreen - deductedGame);
     if (rule.dailyCapMinutes > 0) dayMinutes = Math.min(dayMinutes, rule.dailyCapMinutes);
+    if (deltaByDay.has(dayKey)) {
+      const limit = rule.dailyCapMinutes > 0 ? rule.dailyCapMinutes : 1440;
+      dayMinutes = Math.min(Math.max(0, dayMinutes + deltaByDay.get(dayKey)), limit);
+    }
     totalMinutes += dayMinutes;
   }
   return totalMinutes;

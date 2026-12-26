@@ -10,8 +10,10 @@
 - 手动补录与删除记录，自动阻止同类型重叠记录
 - 每人独立规则：屏幕计入比例、游戏扣除比例、单段最短计入时长、每日计分上限
 - 今日、本周、本月、累计有效时长
+- 首页日期与深圳实时天气（Open-Meteo）
 - 北京时间自然周、自然月、累计排行榜
-- 每日热力日历、每月日均有效时长、全部记录
+- 每日热力日历、每月日均有效时长
+- 按选中日期查看当天原始计时，并输入小时或分钟数增加、减少当天有效时长
 - 响应式手机与电脑布局
 - 密码使用 PBKDF2-SHA256 加盐哈希，登录 Cookie 为 HttpOnly、SameSite=Lax，服务端仅保存会话令牌摘要
 
@@ -27,7 +29,7 @@
 
 ```bash
 npm install
-npx wrangler d1 execute timebook-db --local --file=migrations/0001_init.sql
+npm run db:local
 npm run dev
 ```
 
@@ -80,6 +82,8 @@ npm test
 
 服务端按北京时间自然日拆分跨夜记录，先在每天应用规则，再汇总至周、月和累计。规则修改会重算该用户全部历史记录及排行榜。
 
+每日时长可以在“每日时长”模块中手动增减。手动调整会按天保存，并同步到首页统计、热力图、日均时长与排行榜；减少到 0 分钟为止，增加后不能超过个人每日上限（未设置上限时最多 1440 分钟）。原始计时记录保持不变，可单独清除手动调整。
+
 ## API
 
 | 方法 | 路径 | 说明 |
@@ -94,7 +98,10 @@ npm test
 | `POST` | `/api/timer/stop` | 停止计时 |
 | `POST` | `/api/sessions` | 补录一段记录 |
 | `DELETE` | `/api/sessions/:id` | 删除已完成记录 |
+| `POST` | `/api/adjustments` | 为选中日期增加或减少有效分钟数 |
+| `DELETE` | `/api/adjustments/:day` | 清除某天的手动调整 |
 | `GET` | `/api/leaderboard?period=week\|month\|all` | 服务端计算排行榜 |
+| `GET` | `/api/weather` | 获取深圳实时天气并缓存 10 分钟 |
 
 ## 目录
 
@@ -102,7 +109,7 @@ npm test
 public/       静态前端
 src/worker.js Cloudflare Worker API 与账号逻辑
 src/logic.js 服务端计分规则
-migrations/   D1 数据库表结构
+migrations/   D1 数据库表结构与每日时长调整表
 test/         计分单元测试
 ```
 
