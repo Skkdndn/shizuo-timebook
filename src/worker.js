@@ -1,8 +1,10 @@
 import {
   ACTIVE_GRACE_MS,
   DAY_MS,
+  MAX_SESSION_DURATION_MS,
   calculateEffectiveMinutes,
   normalizeRule,
+  normalizeSessionTimes,
   periodBounds,
   ruleFormula,
   shanghaiDayKey,
@@ -12,7 +14,6 @@ import {
 const SESSION_TTL_MS = 30 * DAY_MS;
 const HEARTBEAT_TIMEOUT_MS = 45_000;
 const MAX_NOTE_LENGTH = 300;
-const MAX_MANUAL_SESSION_MS = 7 * DAY_MS;
 const encoder = new TextEncoder();
 const SHENZHEN_WEATHER_URL = 'https://api.open-meteo.com/v1/forecast'
   + '?latitude=22.5431&longitude=114.0579'
@@ -483,7 +484,7 @@ async function addManualSession(request, env, user) {
   const now = Date.now();
   if (end <= start) throw new HttpError(400, '结束时间需晚于开始时间');
   if (end - start < 60_000) throw new HttpError(400, '单段记录至少 1 分钟');
-  if (end - start > MAX_MANUAL_SESSION_MS) throw new HttpError(400, '单段记录不能超过 7 天');
+  if (end - start > MAX_SESSION_DURATION_MS) throw new HttpError(400, '单段记录不能超过 7 天');
   if (start > now + 60_000 || end > now + 60_000) throw new HttpError(400, '不能记录未来的时间');
   const note = cleanText(body.note, MAX_NOTE_LENGTH);
   await settleStaleTimers(env, user.id, now);
@@ -523,6 +524,68 @@ async function deleteSession(request, env, user, id) {
   if (row.ended_at == null) throw new HttpError(409, '请先停止正在进行的计时');
   await env.DB.prepare('DELETE FROM sessions WHERE id = ? AND user_id = ?').bind(id, user.id).run();
   return json({ ok: true });
+}
+
+async function updateSession(request, env, user, id) {
+  const body = await readJson(request);
+  const now = Date.now();
+  await settleStaleTimers(env, user.id, now);
+  const row = await env.DB.prepare(
+    `SELECT id, kind, started_at, ended_at, last_seen_at, note, source
+     FROM sessions WHERE id = ? AND user_id = ?`,
+  )
+    .bind(id, user.id)
+    .first();
+  if (!row) throw new HttpError(404, '找不到这条记录');
+
+  const active = row.ended_at == null;
+  const normalized = normalizeSessionTimes(
+    { startedAt: body.startedAt, endedAt: body.endedAt },
+    { active, now },
+  );
+  if (normalized.error) throw new HttpError(400, normalized.error);
+
+  const candidateEnd = active ? now + ACTIVE_GRACE_MS : normalized.endedAt;
+  const overlap = await env.DB.prepare(
+    `SELECT id FROM sessions
+     WHERE user_id = ? AND kind = ? AND id <> ?
+       AND started_at < ?
+       AND COALESCE(ended_at, last_seen_at + ?) > ?
+     LIMIT 1`,
+  )
+    .bind(user.id, row.kind, id, candidateEnd, ACTIVE_GRACE_MS, normalized.startedAt)
+    .first();
+  if (overlap) throw new HttpError(409, '修改后的时段与另一条同类型记录重叠');
+
+  if (active) {
+    const lastSeenAt = Math.max(row.last_seen_at, Math.min(normalized.startedAt, now));
+    await env.DB.prepare(
+      `UPDATE sessions
+       SET started_at = ?, last_seen_at = ?, updated_at = ?
+       WHERE id = ? AND user_id = ? AND ended_at IS NULL`,
+    )
+      .bind(normalized.startedAt, lastSeenAt, now, id, user.id)
+      .run();
+    return json({
+      session: publicSession({ ...row, started_at: normalized.startedAt, last_seen_at: lastSeenAt }),
+    });
+  }
+
+  await env.DB.prepare(
+    `UPDATE sessions
+     SET started_at = ?, ended_at = ?, last_seen_at = ?, updated_at = ?
+     WHERE id = ? AND user_id = ?`,
+  )
+    .bind(normalized.startedAt, normalized.endedAt, normalized.endedAt, now, id, user.id)
+    .run();
+  return json({
+    session: publicSession({
+      ...row,
+      started_at: normalized.startedAt,
+      ended_at: normalized.endedAt,
+      last_seen_at: normalized.endedAt,
+    }),
+  });
 }
 
 async function updateAdjustment(request, env, user) {
@@ -710,6 +773,10 @@ async function route(request, env) {
     return clearAdjustment(request, env, user, adjustmentMatch[1]);
   }
   const sessionMatch = pathname.match(/^\/api\/sessions\/([^/]+)$/);
+  if (request.method === 'PATCH' && sessionMatch) {
+    const user = await requireUser(request, env);
+    return updateSession(request, env, user, decodeURIComponent(sessionMatch[1]));
+  }
   if (request.method === 'DELETE' && sessionMatch) {
     const user = await requireUser(request, env);
     return deleteSession(request, env, user, decodeURIComponent(sessionMatch[1]));

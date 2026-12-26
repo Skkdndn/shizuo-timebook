@@ -5,6 +5,7 @@ import {
   MINUTE_MS,
   calculateEffectiveMinutes,
   formatMinutes,
+  normalizeSessionTimes,
   periodBounds,
   ruleFormula,
   shanghaiDayKey,
@@ -114,4 +115,42 @@ test('formatting produces readable Chinese durations', () => {
   assert.equal(formatMinutes(59), '59 分钟');
   assert.equal(formatMinutes(60), '1 小时');
   assert.equal(formatMinutes(347), '5 小时 47 分钟');
+});
+
+test('session edits accept an earlier start and later end within the same day', () => {
+  const now = shanghai('2026-12-26T12:00:00Z');
+  const result = normalizeSessionTimes({
+    startedAt: shanghai('2026-12-26T01:15:00Z'),
+    endedAt: shanghai('2026-12-26T03:45:00Z'),
+  }, { now });
+  assert.equal(result.error, null);
+  assert.equal(result.startedAt, shanghai('2026-12-26T01:15:00Z'));
+  assert.equal(result.endedAt, shanghai('2026-12-26T03:45:00Z'));
+});
+
+test('session edits reject reversed, future, missing or overlong ranges', () => {
+  const now = shanghai('2026-12-26T12:00:00Z');
+  const start = shanghai('2026-12-26T01:00:00Z');
+  assert.match(normalizeSessionTimes({ startedAt: start, endedAt: start }, { now }).error, /晚于/);
+  assert.match(normalizeSessionTimes({ startedAt: start, endedAt: now + 2 * MINUTE_MS }, { now }).error, /晚于现在/);
+  assert.match(normalizeSessionTimes({ startedAt: start }, { now }).error, /结束时间不正确/);
+  assert.match(normalizeSessionTimes({
+    startedAt: now - 8 * DAY_MS,
+    endedAt: now - 30 * MINUTE_MS,
+  }, { now }).error, /7 天/);
+});
+
+test('an ongoing segment only changes its start time', () => {
+  const now = shanghai('2026-12-26T12:00:00Z');
+  const result = normalizeSessionTimes({
+    startedAt: now - 30 * MINUTE_MS,
+    endedAt: now + 10 * MINUTE_MS,
+  }, { active: true, now });
+  assert.equal(result.error, null);
+  assert.equal(result.startedAt, now - 30 * MINUTE_MS);
+  assert.equal(result.endedAt, null);
+  assert.match(normalizeSessionTimes({
+    startedAt: now - 8 * DAY_MS,
+    endedAt: null,
+  }, { active: true, now }).error, /7 天/);
 });

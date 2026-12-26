@@ -2,6 +2,7 @@ export const MINUTE_MS = 60_000;
 export const DAY_MS = 86_400_000;
 export const SHANGHAI_OFFSET_MS = 8 * 3_600_000;
 export const ACTIVE_GRACE_MS = 15_000;
+export const MAX_SESSION_DURATION_MS = 7 * DAY_MS;
 
 export const DEFAULT_RULE = {
   screenPercent: 100,
@@ -79,6 +80,23 @@ export function ruleFormula(ruleInput) {
     ? `，单段至少 ${rule.minimumSessionMinutes} 分钟才计入`
     : '';
   return `每日有效分钟 = max(0, 屏幕时间 × ${rule.screenPercent}% − 游戏时间 × ${rule.gamePercent}%)${cap}${minimum}`;
+}
+
+export function normalizeSessionTimes(input, { active = false, now = Date.now() } = {}) {
+  const startedAt = Math.round(Number(input?.startedAt));
+  if (!Number.isFinite(startedAt)) return { error: '开始时间不正确' };
+  if (startedAt > now + 60_000) return { error: '开始时间不能晚于现在' };
+  if (active) {
+    if (now - startedAt > MAX_SESSION_DURATION_MS) return { error: '正在进行的记录不能超过 7 天' };
+    return { startedAt, endedAt: null, error: null };
+  }
+
+  const endedAt = Math.round(Number(input?.endedAt));
+  if (!Number.isFinite(endedAt)) return { error: '结束时间不正确' };
+  if (endedAt <= startedAt) return { error: '结束时间需晚于开始时间' };
+  if (endedAt > now + 60_000) return { error: '结束时间不能晚于现在' };
+  if (endedAt - startedAt > MAX_SESSION_DURATION_MS) return { error: '单段记录不能超过 7 天' };
+  return { startedAt, endedAt, error: null };
 }
 
 export function calculateEffectiveMinutes(

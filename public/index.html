@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="theme-color" content="#27654e">
-  <meta name="description" content="时作：按自己的规则统计有效时间，与朋友一起坚持。">
+  <meta name="description" content="时作：记录每天的有效时间，与朋友一起坚持。">
   <title>时作 · 时间排行榜</title>
   <link rel="manifest" href="/manifest.webmanifest">
   <link rel="stylesheet" href="/styles.css">
@@ -30,10 +30,10 @@
       <div class="auth-hero">
         <p class="eyebrow">SCREEN TIME · YOUR RULES</p>
         <h1>把亮着的时间，<br>换成看得见的进步。</h1>
-        <p class="lead">记录屏幕时间与游戏时间，用自己定义的规则计算有效投入，再和朋友比一比这一周谁更专注。</p>
+        <p class="lead">记录每天的时间投入，自动汇总有效时长，再和朋友比一比这一周谁更专注。</p>
         <div class="hero-points">
           <span><i>01</i> 每位用户的数据独立保存</span>
-          <span><i>02</i> 屏幕计入与游戏扣除比例由你决定</span>
+          <span><i>02</i> 个人记录保存在账号中，换设备也能查看</span>
           <span><i>03</i> 周榜、月榜、累计榜实时更新</span>
         </div>
       </div>
@@ -51,7 +51,7 @@
           <button class="button primary wide" type="submit">登录并开始</button>
         </form>
         <form id="register-form" class="stack" autocomplete="on" hidden>
-          <div class="form-heading"><h2>创建你的时间档案</h2><p>默认规则：屏幕时间 − 游戏时间。</p></div>
+          <div class="form-heading"><h2>创建你的时间档案</h2><p>注册后即可记录并查看时间统计。</p></div>
           <label>排行榜昵称<input name="displayName" autocomplete="nickname" maxlength="24" required placeholder="朋友看到的名字"></label>
           <label>用户名<input name="username" autocomplete="username" autocapitalize="none" pattern="[A-Za-z0-9_]{3,24}" required placeholder="3—24 位字母、数字或下划线"></label>
           <label>密码<input name="password" type="password" autocomplete="new-password" required minlength="8" maxlength="128" placeholder="至少 8 位"></label>
@@ -74,7 +74,6 @@
               <div class="weather-meta"><b id="weather-condition">正在获取天气…</b><span id="weather-range">实时天气</span></div>
             </div>
           </div>
-          <p class="muted" id="today-caption"></p>
         </div>
         <button class="button primary" id="manual-button" type="button">＋ 补录记录</button>
       </div>
@@ -82,67 +81,20 @@
       <div class="metric-grid">
         <article class="metric-card featured">
           <span class="metric-icon">今</span>
-          <div><p>今日有效时长</p><strong id="metric-today">0 分钟</strong><small id="metric-today-detail">按你的规则计算</small></div>
+          <div><p>今日有效时长</p><strong id="metric-today">0 分钟</strong><small id="metric-today-detail">今日屏幕 0 分钟 · 游戏 0 分钟</small></div>
         </article>
         <article class="metric-card">
           <span class="metric-icon soft">周</span>
           <div><p>本周有效时长</p><strong id="metric-week">0 分钟</strong><small>周一至今天 · 含当前计时</small></div>
         </article>
         <article class="metric-card">
-          <span class="metric-icon soft">月</span>
-          <div><p>本月有效时长</p><strong id="metric-month">0 分钟</strong><small>按北京时间自然月</small></div>
+          <span class="metric-icon soft">均</span>
+          <div><p>本月日均有效时长</p><strong id="metric-month-avg">0 分钟</strong><small>本月 1 日至今天 · 按自然日</small></div>
         </article>
         <article class="metric-card">
-          <span class="metric-icon soft">总</span>
-          <div><p>累计有效时长</p><strong id="metric-all">0 分钟</strong><small>统计以来 · 不含无效扣除</small></div>
+          <span class="metric-icon soft">均</span>
+          <div><p>累计日均有效时长</p><strong id="metric-all-avg">0 分钟</strong><small>统计以来 · 按自然日</small></div>
         </article>
-      </div>
-
-      <div class="workspace-grid">
-        <section class="panel timer-panel" aria-labelledby="timer-title">
-          <div class="panel-heading">
-            <div><p class="eyebrow">LIVE TIMER</p><h2 id="timer-title">在线计时</h2></div>
-            <div class="live-state"><i></i><span id="timer-state">准备开始</span></div>
-          </div>
-          <div class="kind-switch" id="kind-switch" role="tablist" aria-label="计时类型">
-            <button class="selected" type="button" data-kind="screen"><span class="kind-dot screen"></span>屏幕时间</button>
-            <button type="button" data-kind="game"><span class="kind-dot game"></span>游戏时间</button>
-          </div>
-          <div class="timer-display" id="timer-display">00:00:00</div>
-          <p class="timer-help" id="timer-help">网页打开且页面可见时记录屏幕时间；页面中断超过约 45 秒会自动结束。</p>
-          <input id="timer-note" maxlength="300" placeholder="正在做什么？备注可选">
-          <div class="timer-actions">
-            <button id="timer-toggle" class="button primary large" type="button">开始屏幕计时</button>
-          </div>
-          <div class="active-timers" id="active-timers"></div>
-          <p class="fine-print">浏览器无法读取操作系统的全局亮屏时长。手机锁屏、切换应用或关闭网页后不会继续计时；可用“补录记录”加入设备统计或学习时段。游戏计时可与屏幕计时同时进行，用于扣除。</p>
-        </section>
-
-        <section class="panel rule-panel" aria-labelledby="rule-title">
-          <div class="panel-heading">
-            <div><p class="eyebrow">MY RULE</p><h2 id="rule-title">我的统计规则</h2></div>
-            <span class="rule-badge">每人独立</span>
-          </div>
-          <form id="rule-form" class="rule-form">
-            <label class="slider-row">
-              <span><b>屏幕时间计入</b><small>亮屏记录按多少比例计入</small></span>
-              <span class="number-field"><input name="screenPercent" type="number" min="0" max="200" step="1" required><i>%</i></span>
-            </label>
-            <input class="range" name="screenPercentRange" type="range" min="0" max="200" step="5" value="100" aria-label="屏幕时间计入比例">
-            <label class="slider-row">
-              <span><b>游戏时间扣除</b><small>游戏记录按多少比例扣除</small></span>
-              <span class="number-field"><input name="gamePercent" type="number" min="0" max="200" step="1" required><i>%</i></span>
-            </label>
-            <input class="range" name="gamePercentRange" type="range" min="0" max="200" step="5" value="100" aria-label="游戏时间扣除比例">
-            <div class="rule-inline">
-              <label>单段最短计入<input name="minimumSessionMinutes" type="number" min="0" max="240" step="1" required><small>分钟，0 表示不限</small></label>
-              <label>每日计分上限<input name="dailyCapMinutes" type="number" min="0" max="1440" step="1" required><small>分钟，0 表示不限</small></label>
-            </div>
-            <div class="formula-box"><span>当前公式</span><p id="formula-preview"></p></div>
-            <button class="button primary wide" type="submit">保存规则并更新排行</button>
-            <p class="fine-print">修改规则会重算全部历史与今天的有效时长；排行榜由服务器按相同规则计算。</p>
-          </form>
-        </section>
       </div>
 
       <section class="panel calendar-panel" aria-labelledby="calendar-title">
@@ -160,7 +112,6 @@
           <p id="calendar-detail">每个方块代表一天的有效时长，点击可查看当天明细。</p>
           <div class="legend"><span><i></i>0</span><span><i class="l1"></i>&lt;2h</span><span><i class="l2"></i>2–5h</span><span><i class="l3"></i>5–9h</span><span><i class="l4"></i>≥9h</span></div>
         </div>
-        <div id="day-detail" class="day-detail" hidden></div>
       </section>
 
       <section class="panel averages-panel" aria-labelledby="averages-title">
@@ -168,12 +119,12 @@
           <div><p class="eyebrow">DAILY AVERAGE</p><h2 id="averages-title">日均有效时长</h2></div>
         </div>
         <div id="average-cards" class="average-cards"></div>
-        <p class="fine-print">按北京时间自然日计算，无记录日期也计入；当前月统计至今天。每个自然日先应用你的规则，再汇总。</p>
+        <p class="fine-print">按北京时间自然日计算，无记录日期也计入；当前月统计至今天。每日先计算有效时长，再汇总为日均。</p>
       </section>
 
       <section class="panel leaderboard-panel" aria-labelledby="leaderboard-title">
         <div class="panel-heading leaderboard-head">
-          <div><p class="eyebrow">LEADERBOARD</p><h2 id="leaderboard-title">有效时间排行榜</h2><p class="muted small-text">按北京时间自然周、自然月计算；数值来自各自生效的统计规则与每日调整。</p></div>
+          <div><p class="eyebrow">LEADERBOARD</p><h2 id="leaderboard-title">有效时间排行榜</h2><p class="muted small-text">按北京时间自然周、自然月统计，包含每日手动调整。</p></div>
           <div class="segmented compact" id="leaderboard-period" role="tablist" aria-label="排行榜周期">
             <button class="selected" type="button" data-period="week">本周</button>
             <button type="button" data-period="month">本月</button>
@@ -181,7 +132,7 @@
           </div>
         </div>
         <div id="leaderboard-list" class="leaderboard-list"></div>
-        <p class="fine-print">同一分钟先达到者不会覆盖彼此；排行榜按有效分钟数排序。当前版本展示前 100 名。</p>
+        <p class="fine-print">排行榜按有效分钟数排序，展示前 100 名。</p>
       </section>
 
       <section class="panel records-panel" aria-labelledby="records-title">
@@ -227,6 +178,33 @@
         <label>备注（可选）<input name="note" maxlength="300" placeholder="例如：手机学习 45 分钟"></label>
         <p class="form-error" id="manual-error" role="alert"></p>
         <button class="button primary wide" type="submit">保存记录</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="session-dialog" class="dialog session-dialog" aria-labelledby="session-dialog-title">
+    <form id="session-edit-form" method="dialog">
+      <div class="dialog-heading">
+        <div><p class="eyebrow">EDIT TIME RANGE</p><h2 id="session-dialog-title">修改这段时间</h2></div>
+        <button class="icon-button" id="session-close" type="button" aria-label="关闭">×</button>
+      </div>
+      <div class="session-edit-meta">
+        <span class="kind-badge" id="session-edit-kind">屏幕时间</span>
+        <span id="session-edit-note"></span>
+      </div>
+      <div class="stack">
+        <div class="two-fields">
+          <label>开始时间<input id="session-start" name="startedAt" type="datetime-local" step="60" required></label>
+          <label>结束时间<input id="session-end" name="endedAt" type="datetime-local" step="60" required></label>
+        </div>
+        <p class="session-edit-hint" id="session-edit-hint">时间按北京时间填写。跨天时段会按自然日分别统计。</p>
+        <p class="form-error" id="session-edit-error" role="alert"></p>
+        <div class="dialog-actions session-edit-actions">
+          <button class="button danger" id="session-delete" type="button">删除这段</button>
+          <span class="dialog-actions-spacer"></span>
+          <button class="button ghost" id="session-cancel" type="button">取消</button>
+          <button class="button primary" id="session-save" type="submit">保存修改</button>
+        </div>
       </div>
     </form>
   </dialog>
