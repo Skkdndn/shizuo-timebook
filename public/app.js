@@ -311,7 +311,7 @@ function calendarLevel(minutes) {
   if (minutes <= 0) return 0;
   if (minutes < 120) return 1;
   if (minutes < 300) return 2;
-  if (minutes < 600) return 3;
+  if (minutes < 540) return 3;
   return 4;
 }
 
