@@ -332,8 +332,8 @@ function renderCalendar(now = Date.now()) {
   const currentYear = Number(new Intl.DateTimeFormat('en', {
     timeZone: 'Asia/Shanghai', year: 'numeric',
   }).format(new Date(now)));
-  // 年末就可提前查看下一年日历；未来日期只占位且不可点击。
-  const years = new Set([currentYear, currentYear + 1, state.calendarYear]);
+  // 把有记录的年份、今年和明年连成一条可横向滑动的时间线。
+  const years = new Set([currentYear, currentYear + 1]);
   for (const session of sessions) {
     years.add(Number(new Intl.DateTimeFormat('en', {
       timeZone: 'Asia/Shanghai', year: 'numeric',
@@ -342,17 +342,22 @@ function renderCalendar(now = Date.now()) {
   for (const adjustment of adjustments) {
     years.add(Number(adjustment.day.slice(0, 4)));
   }
-  $('calendar-year').innerHTML = [...years].sort((a, b) => b - a)
-    .map((year) => `<option value="${year}" ${year === state.calendarYear ? 'selected' : ''}>${year} 年</option>`).join('');
-  const begin = Date.UTC(state.calendarYear, 0, 1) - SHANGHAI_OFFSET_MS;
-  const end = Date.UTC(state.calendarYear + 1, 0, 1) - SHANGHAI_OFFSET_MS;
+  const firstYear = Math.min(...years);
+  const lastYear = Math.max(...years);
+  const timelineYears = Array.from({ length: lastYear - firstYear + 1 }, (_, index) => firstYear + index);
+  const focusYear = timelineYears.includes(state.calendarYear) ? state.calendarYear : currentYear;
+  $('calendar-year').innerHTML = [...timelineYears].sort((a, b) => b - a)
+    .map((year) => `<option value="${year}" ${year === focusYear ? 'selected' : ''}>${year} 年</option>`).join('');
+  const begin = Date.UTC(firstYear, 0, 1) - SHANGHAI_OFFSET_MS;
+  const end = Date.UTC(lastYear + 1, 0, 1) - SHANGHAI_OFFSET_MS;
   const gridStart = weekStartShanghai(begin);
+  const gridEnd = weekStartShanghai(end - DAY_MS) + 7 * DAY_MS;
   const today = shanghaiDayStart(now);
   const days = [];
   let total = 0;
   let recordedDays = 0;
-  for (let cursor = gridStart; cursor < end; cursor += DAY_MS) {
-    if (cursor < begin) {
+  for (let cursor = gridStart; cursor < gridEnd; cursor += DAY_MS) {
+    if (cursor < begin || cursor >= end) {
       days.push({ empty: true, epoch: cursor });
       continue;
     }
@@ -364,11 +369,17 @@ function renderCalendar(now = Date.now()) {
   const columns = Math.ceil(days.length / 7);
   $('heatmap-months').style.gridTemplateColumns = `repeat(${columns}, 17px)`;
   $('heatmap-cells').style.gridTemplateColumns = `repeat(${columns}, 17px)`;
-  $('heatmap-months').innerHTML = Array.from({ length: 12 }, (_, month) => {
-    const epoch = Date.UTC(state.calendarYear, month, 1) - SHANGHAI_OFFSET_MS;
-    const index = days.findIndex((day) => day.epoch === epoch);
-    return `<span style="grid-column:${Math.floor(index / 7) + 1}">${month + 1}月</span>`;
-  }).join('');
+  const monthLabels = [];
+  for (let year = firstYear; year <= lastYear; year += 1) {
+    for (let month = 0; month < 12; month += 1) {
+      const epoch = Date.UTC(year, month, 1) - SHANGHAI_OFFSET_MS;
+      const index = days.findIndex((day) => day.epoch === epoch);
+      if (index < 0) continue;
+      const label = month === 0 ? `${year}年1月` : `${month + 1}月`;
+      monthLabels.push(`<span style="grid-column:${Math.floor(index / 7) + 1}">${label}</span>`);
+    }
+  }
+  $('heatmap-months').innerHTML = monthLabels.join('');
   $('heatmap-cells').innerHTML = days.map((day) => {
     if (day.empty) return '<span></span>';
     const future = day.epoch > today;
@@ -377,12 +388,15 @@ function renderCalendar(now = Date.now()) {
     const level = calendarLevel(day.minutes);
     return `<button type="button" class="calendar-cell ${level ? `l${level}` : ''} ${day.epoch === today ? 'today' : ''} ${day.epoch === state.selectedDay ? 'selected' : ''} ${future ? 'future' : ''}" data-day="${day.epoch}" title="${escapeHtml(title)}" aria-label="${escapeHtml(title)}" ${future ? 'disabled' : ''}></button>`;
   }).join('');
-  $('calendar-summary').textContent = state.calendarYear > currentYear
-    ? `${state.calendarYear} 年 · 尚未开始 · 全年 ${formatMinutes(total)}`
-    : `${state.calendarYear} 年 · 有效 ${recordedDays} 天 · 累计 ${formatMinutes(total)}`;
-  const focusDay = state.calendarYear === currentYear ? today : state.selectedDay;
-  if (!state.calendarCentered && focusDay != null && centerCalendarDay(focusDay)) {
+  const futureYears = timelineYears.filter((year) => year > currentYear);
+  $('calendar-summary').textContent = `${firstYear}–${lastYear} 年 · 有效 ${recordedDays} 天 · 累计 ${formatMinutes(total)}`
+    + `${futureYears.length ? ` · ${futureYears.join('、')} 年尚未开始` : ''} · 可左右滑动`;
+  if (!state.calendarCentered && centerCalendarDay(calendarFocusDay())) {
     state.calendarCentered = true;
+    // 手机首次打开时等布局稳定后再核对一次居中，避免沿用桌面宽度算出的留白。
+    requestAnimationFrame(() => {
+      if (state.account && calendarPaddingOutdated()) centerCalendarDay(calendarFocusDay());
+    });
   }
   if (state.selectedDay != null) renderCalendarCaption(state.selectedDay, now);
   else $('calendar-detail').textContent = '每个方块代表一天的有效时长，点击可在下方查看该日期的时长。';
@@ -401,6 +415,21 @@ function centerCalendarDay(dayEpoch) {
   const cellCenterInContent = scroller.scrollLeft + cellBox.left - scrollerBox.left + cellBox.width / 2;
   scroller.scrollLeft = Math.max(0, cellCenterInContent - scroller.clientWidth / 2);
   return true;
+}
+
+function calendarFocusDay() {
+  const today = shanghaiDayStart(Date.now());
+  const currentYear = Number(shanghaiDayKey(today).slice(0, 4));
+  return state.calendarYear === currentYear
+    ? today
+    : shanghaiDayStartFromKey(`${state.calendarYear}-01-01`);
+}
+
+function calendarPaddingOutdated() {
+  const scroller = document.querySelector('.heatmap-scroll');
+  const layout = document.querySelector('.heatmap-layout');
+  if (!scroller || !layout || !scroller.clientWidth) return false;
+  return Math.abs(Number.parseFloat(layout.style.paddingLeft) - scroller.clientWidth / 2) > 1;
 }
 
 function renderCalendarCaption(dayEpoch, now = Date.now()) {
@@ -717,19 +746,22 @@ $('leaderboard-period').addEventListener('click', (event) => {
 });
 
 $('calendar-year').addEventListener('change', (event) => {
-  state.calendarYear = Number(event.target.value);
-  state.calendarCentered = false;
-  const selectedYear = state.selectedDay == null ? null : Number(shanghaiDayKey(state.selectedDay).slice(0, 4));
-  if (selectedYear !== state.calendarYear) {
-    const today = shanghaiDayStart(Date.now());
-    const currentYear = Number(shanghaiDayKey(today).slice(0, 4));
-    if (state.calendarYear > currentYear) state.selectedDay = null;
-    else state.selectedDay = state.calendarYear === currentYear
-      ? today
-      : shanghaiDayStartFromKey(`${state.calendarYear}-01-01`);
+  const year = Number(event.target.value);
+  if (!Number.isInteger(year)) return;
+  state.calendarYear = year;
+  if (!centerCalendarDay(calendarFocusDay())) {
+    state.calendarCentered = false;
+    renderCalendar();
   }
-  renderCalendar();
-  renderRecords();
+});
+
+let calendarResizeFrame = null;
+window.addEventListener('resize', () => {
+  if (!state.account || !state.calendarCentered || !calendarPaddingOutdated()) return;
+  cancelAnimationFrame(calendarResizeFrame);
+  calendarResizeFrame = requestAnimationFrame(() => {
+    if (state.account && calendarPaddingOutdated()) centerCalendarDay(calendarFocusDay());
+  });
 });
 
 $('heatmap-cells').addEventListener('click', (event) => {
@@ -754,6 +786,7 @@ $('record-date').addEventListener('change', (event) => {
   state.selectedDay = dayStart;
   state.calendarYear = Number(key.slice(0, 4));
   renderCalendar();
+  centerCalendarDay(dayStart);
   renderRecords();
 });
 
